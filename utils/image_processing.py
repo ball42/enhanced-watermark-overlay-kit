@@ -8,7 +8,7 @@ import math
 import os
 import re
 
-from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageChops
+from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageChops, ImageOps
 
 from config import PHOTO_FORMATS
 
@@ -161,6 +161,32 @@ def _draw_text_with_effects(draw, pos_x, pos_y, text, font, color, effect, effec
     draw.text((pos_x, pos_y), text, fill=color, font=font)
 
 
+# EXIF Orientation (tag 0x0112). A phone stores a portrait shot as landscape
+# pixels plus "turn 90 degrees to show"; 5 to 8 are the quarter turns.
+EXIF_ORIENTATION = 0x0112
+QUARTER_TURNS = {5, 6, 7, 8}
+
+
+def upright(img):
+    """The image as a phone or browser shows it: its EXIF orientation applied.
+    A file whose EXIF can't be read is used as stored."""
+    try:
+        return ImageOps.exif_transpose(img)
+    except Exception:  # Pillow raises several types for broken EXIF
+        logger.debug("EXIF orientation unreadable; using the pixels as stored", exc_info=True)
+        return img
+
+
+def upright_size(img):
+    """(width, height) as shown, read from the header without decoding pixels."""
+    width, height = img.size
+    try:
+        orientation = img.getexif().get(EXIF_ORIENTATION)
+    except Exception:
+        return width, height
+    return (height, width) if orientation in QUARTER_TURNS else (width, height)
+
+
 def parse_position(value, total, default=0):
     """A position or size in pixels: an int or float, or a string such as
     "25", "25px" or "12.5%" (of total). Anything else gives default."""
@@ -263,6 +289,7 @@ def add_image_overlays(img, image_overlays, upload_folder, warnings=None):
             
         try:
             with Image.open(overlay_path, formats=PHOTO_FORMATS) as overlay_img:
+                overlay_img = upright(overlay_img)
                 if overlay_img.mode != 'RGBA':
                     overlay_img = overlay_img.convert('RGBA')
                 

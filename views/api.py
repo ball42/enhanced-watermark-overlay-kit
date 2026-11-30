@@ -10,7 +10,7 @@ from config import ALLOWED_EXTENSIONS, PHOTO_FORMATS, WALLPAPER_PRESETS
 from utils.image_processing import (
     resize_for_wallpaper, optimize_wallpaper_size,
     add_text_overlays, add_image_overlays,
-    add_background, add_watermark
+    add_background, add_watermark, upright, upright_size
 )
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
@@ -95,7 +95,7 @@ def upload_file():
         # Get image dimensions, and refuse what is not an image or too big
         try:
             with Image.open(filepath, formats=PHOTO_FORMATS) as img:
-                width, height = img.size
+                width, height = upright_size(img)
         except (OSError, Image.DecompressionBombError):
             os.remove(filepath)
             return jsonify({'error': 'That file is not a readable image.'}), 400
@@ -150,6 +150,8 @@ def process_image():
     warnings = []  # problems the user should see, e.g. a skipped overlay
     try:
         with Image.open(input_path, formats=PHOTO_FORMATS) as base_img:
+            # Before anything else: a phone's portrait photo is stored sideways.
+            base_img = upright(base_img)
             # Convert to RGBA for transparency support
             if base_img.mode != 'RGBA':
                 base_img = base_img.convert('RGBA')
