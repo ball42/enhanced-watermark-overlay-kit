@@ -906,7 +906,9 @@ body {
     flex-direction: column;
   }
 
-  .preview-panel {
+  /* The template designer has a .preview-panel too: these rules are the
+     photo editor's only. */
+  .controls-grid > .preview-panel {
     order: -1;
     position: sticky;
     top: 0;
@@ -922,7 +924,7 @@ body {
   }
 
   /* The heading is still there for screen readers. */
-  .preview-panel h3 {
+  .controls-grid > .preview-panel h3 {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -937,14 +939,14 @@ body {
     min-width: 0;
   }
 
-  .preview-panel #compareBtn,
-  .preview-panel #downloadSection {
+  #compareBtn,
+  #downloadSection {
     grid-column: 2;
     margin: 0 !important;
   }
 
-  .preview-panel #compareBtn,
-  .preview-panel #downloadBtn {
+  #compareBtn,
+  #downloadBtn {
     max-width: 8.5rem;
     min-height: 44px;
     white-space: normal;
@@ -955,8 +957,9 @@ body {
     max-height: calc(33svh - 2 * var(--space-sm) - 2px);
   }
 
-  /* Tab and scroll-into-view stop below the strip, not under it. */
-  html {
+  /* Tab and scroll-into-view stop below the strip, not under it. Only on
+     the photo editor: the template designer shares this file. */
+  html:has(#controlsGrid) {
     scroll-padding-top: calc(33vh + var(--space-md));
     scroll-padding-top: calc(33svh + var(--space-md));
   }
