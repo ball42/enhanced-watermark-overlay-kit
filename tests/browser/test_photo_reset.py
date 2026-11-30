@@ -30,7 +30,7 @@ def test_reset_turns_switches_off_and_clears_the_watermark(page, tmp_path):
         assert switch.locator(".toggle-state").inner_text() == "Off"
     assert page.input_value("#watermarkText") == ""
     assert page.input_value("#watermarkPosition") == "bottom-right"
-    assert page.input_value("#watermarkSize") == "24"
+    assert page.input_value("#watermarkSize") == "2"
     assert page.input_value("#backgroundType") == "color"
     assert page.is_hidden("#gradientOptions")
 

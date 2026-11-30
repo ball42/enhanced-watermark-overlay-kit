@@ -504,10 +504,10 @@
 
   function adjustFontSizesForBackground(enabled) {
     const watermarkSize = $('#watermarkSize');
-    if (enabled && watermarkSize.value === '24') {
-      watermarkSize.value = '48';
-    } else if (!enabled && watermarkSize.value === '48') {
-      watermarkSize.value = '24';
+    if (enabled && watermarkSize.value === '2') {
+      watermarkSize.value = '4';
+    } else if (!enabled && watermarkSize.value === '4') {
+      watermarkSize.value = '2';
     }
 
     $$('.overlay-size').forEach((input) => {
@@ -874,7 +874,8 @@
       type: 'text',
       text,
       position: $('#watermarkPosition').value,
-      size: parseInt($('#watermarkSize').value, 10),
+      // A share of the image width, so it looks the same at every size.
+      size_percent: parseFloat($('#watermarkSize').value) || 2,
       color: $('#watermarkColor').value,
       opacity: parseInt($('#watermarkOpacity').value, 10),
     };

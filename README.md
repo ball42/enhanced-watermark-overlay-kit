@@ -37,7 +37,7 @@ Both modes preview through `wallrender/`, or Pillow for the photo editor. `wallr
 - **Image upload** — JPG, PNG, GIF, BMP or WebP (16 MB at most), with drag and drop.
 - **Adjustments** — opacity, saturation, brightness, contrast, blur or sharpen, rotation and resize.
 - **Text overlays** — several overlays with position, size, color and effects (shadow, outline, glow). Click the preview to place one.
-- **Image overlays and watermarks** — corner or center positions, with adjustable opacity.
+- **Image overlays and watermarks** — corner or center positions, with adjustable opacity. A watermark is sized as a share of the image width, so one setting looks the same on a phone wallpaper and a 6K display.
 - **Wallpaper mode** — resize by fit, crop or stretch to the template designer's canvases (listed first, so background art is not upscaled or cropped there), the iPhones and iPads wallrender checks, or Mac and display sizes.
 - **Backgrounds** — solid color, gradient or pattern (dots, stripes, checker, starburst, sunburst).
 - **Live preview** — the preview renders again a moment after each change. **Update preview** renders at once.

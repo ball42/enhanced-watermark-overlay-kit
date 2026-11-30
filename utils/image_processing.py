@@ -507,6 +507,30 @@ def add_background(img, background_config):
     return img
 
 
+# The watermark's text height is a share of the image width, like a text
+# overlay's size_percent, so one setting looks the same on a phone canvas and
+# on a 6K display; its margin is a share of the shorter side.
+WATERMARK_PERCENT_DEFAULT = 2
+WATERMARK_PERCENT_RANGE = (0.5, 25)
+WATERMARK_MARGIN_SHARE = 0.025
+
+
+def watermark_font_size(img, watermark_config):
+    """The watermark's font size in pixels for this image. size_percent (of
+    the width) is the setting; a bare pixel size is kept for older callers."""
+    if 'size_percent' not in watermark_config and 'size' in watermark_config:
+        size = watermark_config['size']
+        if isinstance(size, (int, float)) and not isinstance(size, bool) and size == size:
+            return max(1, int(size))
+    percent = watermark_config.get('size_percent')
+    if isinstance(percent, bool) or not isinstance(percent, (int, float)) \
+            or percent != percent or percent <= 0:
+        percent = WATERMARK_PERCENT_DEFAULT
+    low, high = WATERMARK_PERCENT_RANGE
+    percent = min(max(percent, low), high)
+    return max(1, round(img.width * percent / 100))
+
+
 def add_watermark(img, watermark_config):
     """Add watermark to image"""
     if watermark_config and watermark_config.get('type') == 'text':
@@ -515,7 +539,7 @@ def add_watermark(img, watermark_config):
             return img
             
         position = watermark_config.get('position', 'bottom-right')
-        size = watermark_config.get('size', 24)
+        size = watermark_font_size(img, watermark_config)
         color = watermark_config.get('color', '#FFFFFF')
         opacity = watermark_config.get('opacity', 50)
         
@@ -531,7 +555,7 @@ def add_watermark(img, watermark_config):
         text_height = bbox[3] - bbox[1]
         
         # Calculate position
-        margin = 20
+        margin = max(1, round(min(img.width, img.height) * WATERMARK_MARGIN_SHARE))
         if position == 'top-left':
             x, y = margin, margin
         elif position == 'top-right':
@@ -546,9 +570,11 @@ def add_watermark(img, watermark_config):
         else:
             x, y = margin, img.height - text_height - margin
         
-        # Draw text with opacity
+        # Draw text with opacity. The ink starts bbox[0:2] in from where the
+        # text is drawn (much of a line's height at large sizes), so take
+        # that off to keep the margin true.
         color_with_alpha = color + format(int(255 * opacity / 100), '02X')
-        draw.text((x, y), text, fill=color_with_alpha, font=font)
+        draw.text((x - bbox[0], y - bbox[1]), text, fill=color_with_alpha, font=font)
         
         # Composite watermark
         img = Image.alpha_composite(img, watermark_layer)
