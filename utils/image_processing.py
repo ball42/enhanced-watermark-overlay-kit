@@ -8,7 +8,7 @@ import math
 import os
 import re
 
-from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageChops
+from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageChops, ImageOps
 
 from config import PHOTO_FORMATS
 
@@ -161,6 +161,32 @@ def _draw_text_with_effects(draw, pos_x, pos_y, text, font, color, effect, effec
     draw.text((pos_x, pos_y), text, fill=color, font=font)
 
 
+# EXIF Orientation (tag 0x0112). A phone stores a portrait shot as landscape
+# pixels plus "turn 90 degrees to show"; 5 to 8 are the quarter turns.
+EXIF_ORIENTATION = 0x0112
+QUARTER_TURNS = {5, 6, 7, 8}
+
+
+def upright(img):
+    """The image as a phone or browser shows it: its EXIF orientation applied.
+    A file whose EXIF can't be read is used as stored."""
+    try:
+        return ImageOps.exif_transpose(img)
+    except Exception:  # Pillow raises several types for broken EXIF
+        logger.debug("EXIF orientation unreadable; using the pixels as stored", exc_info=True)
+        return img
+
+
+def upright_size(img):
+    """(width, height) as shown, read from the header without decoding pixels."""
+    width, height = img.size
+    try:
+        orientation = img.getexif().get(EXIF_ORIENTATION)
+    except Exception:
+        return width, height
+    return (height, width) if orientation in QUARTER_TURNS else (width, height)
+
+
 def parse_position(value, total, default=0):
     """A position or size in pixels: an int or float, or a string such as
     "25", "25px" or "12.5%" (of total). Anything else gives default."""
@@ -263,6 +289,7 @@ def add_image_overlays(img, image_overlays, upload_folder, warnings=None):
             
         try:
             with Image.open(overlay_path, formats=PHOTO_FORMATS) as overlay_img:
+                overlay_img = upright(overlay_img)
                 if overlay_img.mode != 'RGBA':
                     overlay_img = overlay_img.convert('RGBA')
                 
@@ -480,6 +507,30 @@ def add_background(img, background_config):
     return img
 
 
+# The watermark's text height is a share of the image width, like a text
+# overlay's size_percent, so one setting looks the same on a phone canvas and
+# on a 6K display; its margin is a share of the shorter side.
+WATERMARK_PERCENT_DEFAULT = 2
+WATERMARK_PERCENT_RANGE = (0.5, 25)
+WATERMARK_MARGIN_SHARE = 0.025
+
+
+def watermark_font_size(img, watermark_config):
+    """The watermark's font size in pixels for this image. size_percent (of
+    the width) is the setting; a bare pixel size is kept for older callers."""
+    if 'size_percent' not in watermark_config and 'size' in watermark_config:
+        size = watermark_config['size']
+        if isinstance(size, (int, float)) and not isinstance(size, bool) and size == size:
+            return max(1, int(size))
+    percent = watermark_config.get('size_percent')
+    if isinstance(percent, bool) or not isinstance(percent, (int, float)) \
+            or percent != percent or percent <= 0:
+        percent = WATERMARK_PERCENT_DEFAULT
+    low, high = WATERMARK_PERCENT_RANGE
+    percent = min(max(percent, low), high)
+    return max(1, round(img.width * percent / 100))
+
+
 def add_watermark(img, watermark_config):
     """Add watermark to image"""
     if watermark_config and watermark_config.get('type') == 'text':
@@ -488,7 +539,7 @@ def add_watermark(img, watermark_config):
             return img
             
         position = watermark_config.get('position', 'bottom-right')
-        size = watermark_config.get('size', 24)
+        size = watermark_font_size(img, watermark_config)
         color = watermark_config.get('color', '#FFFFFF')
         opacity = watermark_config.get('opacity', 50)
         
@@ -504,7 +555,7 @@ def add_watermark(img, watermark_config):
         text_height = bbox[3] - bbox[1]
         
         # Calculate position
-        margin = 20
+        margin = max(1, round(min(img.width, img.height) * WATERMARK_MARGIN_SHARE))
         if position == 'top-left':
             x, y = margin, margin
         elif position == 'top-right':
@@ -519,9 +570,11 @@ def add_watermark(img, watermark_config):
         else:
             x, y = margin, img.height - text_height - margin
         
-        # Draw text with opacity
+        # Draw text with opacity. The ink starts bbox[0:2] in from where the
+        # text is drawn (much of a line's height at large sizes), so take
+        # that off to keep the margin true.
         color_with_alpha = color + format(int(255 * opacity / 100), '02X')
-        draw.text((x, y), text, fill=color_with_alpha, font=font)
+        draw.text((x - bbox[0], y - bbox[1]), text, fill=color_with_alpha, font=font)
         
         # Composite watermark
         img = Image.alpha_composite(img, watermark_layer)

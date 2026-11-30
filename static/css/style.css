@@ -895,6 +895,74 @@ body {
     flex-direction: column;
     align-items: stretch;
   }
+
+  /* One column on a phone: the preview comes first and sticks to the top as
+     the controls scroll under it, so every slider move can be seen. The
+     strip is at most a third of the screen; Compare and Download sit beside
+     the picture. A flex column, not the grid, so the strip can stick for the
+     whole length of the controls. */
+  .controls-grid {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* The template designer has a .preview-panel too: these rules are the
+     photo editor's only. */
+  .controls-grid > .preview-panel {
+    order: -1;
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-sm);
+    max-height: 33vh;
+    max-height: 33svh;
+    padding: var(--space-sm);
+    box-shadow: var(--shadow-md);
+  }
+
+  /* The heading is still there for screen readers. */
+  .controls-grid > .preview-panel h3 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  #previewContainer {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    min-width: 0;
+  }
+
+  #compareBtn,
+  #downloadSection {
+    grid-column: 2;
+    margin: 0 !important;
+  }
+
+  #compareBtn,
+  #downloadBtn {
+    max-width: 8.5rem;
+    min-height: 44px;
+    white-space: normal;
+  }
+
+  #preview-image {
+    max-height: calc(33vh - 2 * var(--space-sm) - 2px);
+    max-height: calc(33svh - 2 * var(--space-sm) - 2px);
+  }
+
+  /* Tab and scroll-into-view stop below the strip, not under it. Only on
+     the photo editor: the template designer shares this file. */
+  html:has(#controlsGrid) {
+    scroll-padding-top: calc(33vh + var(--space-md));
+    scroll-padding-top: calc(33svh + var(--space-md));
+  }
 }
 
 @media (max-width: 480px) {
