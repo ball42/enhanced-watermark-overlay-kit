@@ -2788,14 +2788,25 @@
   let fleetResults = [];
   let fleetFilter = 'all';
   let fleetSignature = null; // the template as last checked, to tell when the results go out of date
+  let fleetCanvases = null; // a set's canvases as last checked ([{ label }]), or null for one template
 
-  // The template as the check sees it. The name is not drawn, so renaming
-  // does not make the results out of date.
+  // What the check sees: in a set, every canvas (so switching canvases does
+  // not make the results out of date); otherwise the template. The name is
+  // not drawn, so renaming does not make the results out of date either.
   function fleetTemplate() {
+    if (inSet()) {
+      const tset = previewSet();
+      delete tset.name;
+      delete tset.template.name;
+      return JSON.stringify({ set: tset });
+    }
     const t = previewable();
     delete t.name;
-    return JSON.stringify(t);
+    return JSON.stringify({ template: t });
   }
+
+  // "iPad: " before a warning from a set's check; nothing for one template.
+  const fleetWhere = (k) => (fleetCanvases && k !== null ? `${shortLabel(fleetCanvases[k].label)}: ` : '');
 
   // Called on every preview: marks the results out of date once the template
   // differs from the one they were checked against (and clears it after an undo).
@@ -2844,9 +2855,22 @@
     const issues = [];
     r.warnings.forEach((w, j) => {
       const m = /\blayer (\d+)/.exec(w);
-      if (m) issues.push({ layer: Number(m[1]), kind: r.kinds[j] || 'other' });
+      if (m) issues.push({ layer: Number(m[1]), kind: r.kinds[j] || 'other', canvas: r.where[j] });
     });
     return issues;
+  }
+
+  // One device's answer as the page keeps it: a set's per-canvas warnings
+  // become one list, with the canvas of each in `where` (null for one template).
+  function fleetResult(r) {
+    if (!r.canvases) return { ...r, kinds: r.kinds || [], where: r.warnings.map(() => null) };
+    const out = { ...r, warnings: [], kinds: [], where: [] };
+    r.canvases.forEach((c, k) => c.warnings.forEach((w, j) => {
+      out.warnings.push(w);
+      out.kinds.push(c.kinds[j] || 'other');
+      out.where.push(k);
+    }));
+    return out;
   }
 
   async function checkFleet() {
@@ -2857,13 +2881,16 @@
     const devices = fleet;
     const listId = fleetListId;
     const signature = fleetTemplate();
-    const template = JSON.parse(signature);
+    const subject = JSON.parse(signature);
+    const template = subject.set ? subject.set.template : subject.template;
+    let canvases = subject.set ? subject.set.canvases : null;
     const results = [];
     let readablePx = null;
     let failure = null;
     $('#fleetRecheck').disabled = true;
     $('#fleetStaleRecheck').disabled = true;
-    fleetStatus(`${fleetNote}Checking ${plural(devices.length, 'device')}…`);
+    const onCanvases = canvases ? ` on ${canvases.length} canvases` : '';
+    fleetStatus(`${fleetNote}Checking ${plural(devices.length, 'device')}${onCanvases}…`);
     showFleetProgress(0, devices.length);
     // Each worker takes the next chunk until none are left. One abort
     // (Stop, a newer check, a failure) cancels every chunk in flight.
@@ -2877,7 +2904,7 @@
           const resp = await fetch('/api/template/preview-batch', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ template, devices: devices.slice(start, start + FLEET_CHUNK), first: start + 1 }),
+            body: JSON.stringify({ ...subject, devices: devices.slice(start, start + FLEET_CHUNK), first: start + 1 }),
             signal: run.controller.signal,
           });
           const body = await readJson(resp);
@@ -2888,13 +2915,14 @@
             return;
           }
           readablePx = body.readable_px;
+          if (body.canvases) canvases = body.canvases;
           body.results.forEach((r, i) => {
-            const result = { ...r, kinds: r.kinds || [], values: devices[start + i], row: start + i };
+            const result = { ...fleetResult(r), values: devices[start + i], row: start + i };
             result.issues = fleetIssues(result);
             results.push(result);
           });
           showFleetProgress(results.length, devices.length);
-          showFleetResults(results, template, signature, readablePx, null);
+          showFleetResults(results, template, signature, readablePx, null, canvases);
         }
       } catch (err) {
         lost = true;
@@ -2928,16 +2956,17 @@
     // Complete: compare with the last complete check of the same list.
     const counts = fleetCounts(results);
     const previous = fleetLast && fleetLast.listId === listId ? fleetLast.counts : null;
-    showFleetResults(results, template, signature, readablePx, previous);
+    showFleetResults(results, template, signature, readablePx, previous, canvases);
     fleetLast = { listId, counts };
     const warned = counts.attention;
-    fleetStatus(`${fleetNote}Checked ${plural(n, 'device')}: ${warned ? `${warned} with warnings, listed first` : 'no warnings'}.`
+    fleetStatus(`${fleetNote}Checked ${plural(n, 'device')}${onCanvases}: ${warned ? `${warned} with warnings, listed first` : 'no warnings'}.`
       + ' Pick a device to preview it.');
   }
 
-  function showFleetResults(results, template, signature, readablePx, previous) {
+  function showFleetResults(results, template, signature, readablePx, previous, canvases = null) {
     fleetSignature = signature;
     fleetChecked = template;
+    fleetCanvases = canvases && canvases.length > 1 ? canvases : null;
     // The most warnings first, otherwise in file order.
     const sorted = [...results].sort((a, b) => b.warnings.length - a.warnings.length || a.row - b.row);
     fleetResults = sorted;
@@ -3039,6 +3068,18 @@
     return meter;
   }
 
+  // The canvases a problem shows on (of one layer, if given), in words:
+  // "iPad", "iPhone and iPad". Empty for one template.
+  function fleetKindCanvases(results, kind, layer = null) {
+    if (!fleetCanvases) return '';
+    const on = new Set();
+    results.forEach((r) => {
+      if (layer === null) r.kinds.forEach((k, j) => { if (k === kind) on.add(r.where[j]); });
+      else r.issues.forEach((x) => { if (x.layer === layer && x.kind === kind) on.add(x.canvas); });
+    });
+    return inWords(fleetCanvases.map((c, k) => (on.has(k) ? shortLabel(c.label) : null)).filter(Boolean));
+  }
+
   // Layers that warn on any device, most devices first, each with the
   // problem that most of those devices have there.
   function fleetLayers(results) {
@@ -3072,7 +3113,8 @@
 
     // Hero: how many fit, of how many.
     $('#fleetFitCount').textContent = counts.fit.toLocaleString();
-    $('#fleetFitOf').textContent = `of ${plural(total, 'device')} ${counts.fit === 1 ? 'fits' : 'fit'} with no warnings`;
+    $('#fleetFitOf').textContent = `of ${plural(total, 'device')} ${counts.fit === 1 ? 'fits' : 'fit'}`
+      + `${fleetCanvases ? ' every canvas' : ''} with no warnings`;
     const delta = $('#fleetDelta');
     delta.hidden = !previous;
     delta.replaceChildren(...(previous ? [fleetChange(counts.attention, previous.attention, 'need attention')] : []));
@@ -3114,6 +3156,8 @@
       if (previous) count.append(fleetChange(n, previous[k] || 0));
       const nameCell = el('span', 'tpl-fleet-kind-name');
       nameCell.append(icon(iconName), ` ${name}`);
+      const where = fleetKindCanvases(results, k);
+      if (where) nameCell.append(el('span', 'tpl-fleet-kind-detail', `on ${where}`));
       const li = document.createElement('li');
       const row = fleetFilterButton(k, [nameCell, fleetMeter(n, total), count], 'tpl-fleet-kind');
       row.disabled = !n;
@@ -3131,7 +3175,8 @@
       nameCell.append(icon(LAYER_ICONS[layer?.type] || 'fa-layer-group'),
         ` ${index + 1}. ${layer ? describe(layer) : 'Layer'}`);
       const [kindName] = FLEET_KINDS[kind] || FLEET_KINDS.other;
-      nameCell.append(el('span', 'tpl-fleet-kind-detail', `Mostly: ${kindName}`));
+      const where = fleetKindCanvases(results, kind, index);
+      nameCell.append(el('span', 'tpl-fleet-kind-detail', `Mostly: ${kindName}${where ? ` on ${where}` : ''}`));
       const li = document.createElement('li');
       li.append(fleetFilterButton(`layer:${index}`, [nameCell, fleetMeter(devices, total),
         el('span', 'tpl-fleet-kind-count', plural(devices, 'device'))], 'tpl-fleet-kind tpl-fleet-layer',
@@ -3166,13 +3211,18 @@
         `${plural(len, 'character')} · ${longest.warnings.length ? `⚠ ${plural(longest.warnings.length, 'warning')}` : '✓ fits'}`,
         longest);
     }
+    // In a set each canvas has its own readable size, so the smallest text
+    // is the one furthest below its canvas's.
+    const readableOf = (r) => r.smallest_text.readable_px || readablePx;
     const sized = results.filter((r) => r.smallest_text);
     if (sized.length) {
-      const smallest = sized.reduce((a, b) => (b.smallest_text.px < a.smallest_text.px ? b : a));
-      const { px, layer } = smallest.smallest_text;
-      const ok = !readablePx || px >= readablePx;
+      const ratio = (r) => r.smallest_text.px / (readableOf(r) || 1);
+      const smallest = sized.reduce((a, b) => (ratio(b) < ratio(a) ? b : a));
+      const { px, layer, canvas } = smallest.smallest_text;
+      const ok = !readableOf(smallest) || px >= readableOf(smallest);
+      const on = fleetCanvases && canvas != null ? ` · ${shortLabel(fleetCanvases[canvas].label)}` : '';
       fact('Smallest text', `${px} px`,
-        `${ok ? '✓ readable' : '⚠ too small to read'} · layer ${layer + 1} on ${smallest.label}`, smallest);
+        `${ok ? '✓ readable' : '⚠ too small to read'} · layer ${layer + 1} on ${smallest.label}${on}`, smallest);
     }
     facts.hidden = !facts.children.length;
   }
@@ -3218,10 +3268,25 @@
 
   async function fitLongestName() {
     const checked = fleetNameLayers();
-    const shrinking = fleetResults.filter((r) => r.issues.some((x) => checked.has(x.layer) && NAME_KINDS.has(x.kind))
-      && typeof r.values.device_name === 'string');
-    const template = JSON.parse(fleetTemplate());
+    // The size is fitted on the canvas being edited, to the names that
+    // shrink there; a set's check knows which canvas each one shrank on.
+    const k = activeIndex();
+    const here = (x) => !fleetCanvases || x.canvas === k;
+    const shrinks = (r, on) => r.issues.some((x) => checked.has(x.layer) && NAME_KINDS.has(x.kind) && on(x));
+    const shrinking = fleetResults.filter((r) => shrinks(r, here) && typeof r.values.device_name === 'string');
+    const template = previewable();
+    delete template.name;
     const layers = [...fleetNameLayers(template)];
+    if (!shrinking.length && fleetCanvases) {
+      const elsewhere = new Set(fleetResults.flatMap((r) => r.issues
+        .filter((x) => checked.has(x.layer) && NAME_KINDS.has(x.kind)).map((x) => x.canvas)));
+      const names = fleetCanvases.map((c, i) => (elsewhere.has(i) ? shortLabel(c.label) : null)).filter(Boolean);
+      if (names.length) {
+        fitSay(`Names fit ${shortLabel(activeEntry().label)}; they shrink on ${inWords(names)}. `
+          + `Open ${names[0]} above and fit them there.`);
+      }
+      return;
+    }
     if (!shrinking.length || !layers.length) return;
     const devices = shrinking.sort((a, b) => nameLength(b) - nameLength(a)).slice(0, 200).map((r) => r.values);
     const button = $('#fleetFitButton');
@@ -3250,7 +3315,6 @@
     const notes = [];
     // Fitted on the canvas being edited: on another canvas of a set the
     // shared size is in the first canvas's terms, so it is scaled back.
-    const k = activeIndex();
     const own = (i) => (k ? state.set.canvases[k].layers[i] : null);
     const back = (i, n) => (k && !(own(i) && 'size' in own(i)) ? round5(n / sizeFactor(k)) : n);
     changed.forEach((l) => {
@@ -3430,7 +3494,7 @@
       fleetBuilding(r) === 'No building' ? '' : fleetBuilding(r),
       r.warnings.length ? 'Needs attention' : 'Fit',
       [...new Set(r.kinds)].map((k) => (FLEET_KINDS[k] || FLEET_KINDS.other)[0]).join('; '),
-      r.warnings.join(' | '),
+      r.warnings.map((w, j) => `${fleetWhere(r.where[j])}${w}`).join(' | '),
     ]);
     const text = [header, ...rows].map((row) => row.map(csvField).join(',')).join('\r\n') + '\r\n';
     const csvName = slug((fleetFileName || 'devices').replace(/\.csv$/i, ''));
@@ -3481,6 +3545,7 @@
     const img = document.createElement('img');
     img.src = r.thumb;
     img.alt = '';
+    if (fleetCanvases && r.thumb_canvas != null) img.title = fleetCanvases[r.thumb_canvas].label;
     const name = document.createElement('span');
     name.className = 'tpl-fleet-name';
     name.textContent = r.label;
@@ -3497,6 +3562,9 @@
       ul.className = 'tpl-warnings';
       li.append(ul);
       showWarnings(r.warnings, ul);
+      if (fleetCanvases) {
+        [...ul.children].forEach((item, j) => item.prepend(el('strong', '', fleetWhere(r.where[j]))));
+      }
     }
     return li;
   }
@@ -3883,8 +3951,8 @@
       return { state: 'info', text: 'Device check is out of date', action: ['Check again', checkFleet] };
     }
     const fit = fleetResults.filter((r) => !r.warnings.length).length;
-    // The device check renders the canvas being edited, so a set names it.
-    const where = inSet() ? ` on ${shortLabel(activeEntry().label)}` : '';
+    // In a set the check renders every canvas.
+    const where = fleetCanvases ? ' on every canvas' : '';
     return fit === n
       ? { state: 'ok', text: `${fit.toLocaleString()} of ${plural(n, 'device')} fit${where}` }
       : { state: 'warn', text: `${fit.toLocaleString()} of ${plural(n, 'device')} fit${where}`, action: ['Show', () => showFleet('attention')] };
