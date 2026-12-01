@@ -536,7 +536,7 @@ input[type="color"] {
   margin-bottom: var(--space-sm);
 }
 
-.tpl-variant-list h4 {
+.tpl-variant-list h3 {
   font-size: 0.95rem;
   margin-bottom: var(--space-xs);
 }
@@ -1389,8 +1389,12 @@ button.tpl-fleet-fact-link {
   margin-bottom: var(--space-sm);
 }
 
-.tpl-preview-head h3 {
+/* Sized as it was when it was an h3, over style.css's photo editor
+   .preview-panel h2 rule. */
+.tpl-preview-head h2 {
   margin: 0;
+  font-size: 1.17em;
+  color: inherit;
 }
 
 .tpl-preview-head .rb-btn {
@@ -1830,7 +1834,7 @@ button.tpl-fleet-fact-link {
   gap: var(--space-sm);
 }
 
-.tpl-downloads-head h3 {
+.tpl-downloads-head h2 {
   margin: 0;
   font-size: 1.1rem;
 }
