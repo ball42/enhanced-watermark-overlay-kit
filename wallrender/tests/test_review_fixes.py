@@ -43,13 +43,20 @@ def test_render_with_lint_matches_separate_calls():
 def test_lint_cost_stays_close_to_render_on_big_canvases():
     layers = [text_layer(f"Line {i}", box=(0, 0, 1, 1)) for i in range(20)]
     t = tpl(*layers, canvas={"width": 4000, "height": 4000})
-    started = time.monotonic()
-    render(t, {}, no_assets)
-    render_time = time.monotonic() - started
-    started = time.monotonic()
-    render_with_lint(t, {}, no_assets)
-    lint_time = time.monotonic() - started
-    assert lint_time < render_time * 2.5 + 0.5
+    render(t, {}, no_assets)  # warm up: the first call loads fonts
+
+    def cpu(fn):
+        # CPU time, best of three: wall time swings with the machine's load.
+        times = []
+        for _ in range(3):
+            started = time.thread_time()
+            fn(t, {}, no_assets)
+            times.append(time.thread_time() - started)
+        return min(times)
+
+    # Warm, a render with lint costs about 2.5x a render alone; linting each
+    # layer by rendering it again would be about 20x.
+    assert cpu(render_with_lint) < cpu(render) * 4
 
 
 def test_ellipsis_also_fits_too_many_lines():
