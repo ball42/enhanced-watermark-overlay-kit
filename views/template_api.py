@@ -803,7 +803,7 @@ def set_preview():
             small = image.reduce(max(1, math.ceil(max(image.size) / SET_FRAME_PX)))
             entry.update({"image": _preview_data_url(small, template, values),
                           "description": _describe(template, values, image.size, hidden),
-                          "warnings": warnings})
+                          "warnings": warnings, "kinds": [warning_kind(w) for w in warnings]})
         out.append(entry)
     return jsonify({"canvases": out})
 

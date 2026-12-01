@@ -102,7 +102,8 @@
                             </div>
                         </div>
                         <fieldset class="control-group tpl-fieldset">
-                            <legend>Background</legend>
+                            <legend id="bgLegend">Background</legend>
+                            <label class="tpl-inline" id="bgSameLabel" hidden><input type="radio" name="bgKind" value="same"> Same as <span data-set-first>iPhone</span></label>
                             <label class="tpl-inline"><input type="radio" name="bgKind" value="color" checked> Color</label>
                             <label class="tpl-inline"><input type="radio" name="bgKind" value="asset"> Image</label>
                             <div id="bgColorRow">
@@ -468,6 +469,7 @@
                     <div role="tabpanel" id="panelWarnings" class="tpl-tabpanel" aria-labelledby="tabWarnings">
                         <p id="contrastSay" class="tpl-fix-say" role="status" hidden></p>
                         <ul id="warningList" class="tpl-warnings"></ul>
+                        <ul id="setWarningList" class="tpl-warnings" aria-label="Warnings on the other canvases" hidden></ul>
                         <p class="tpl-hint" id="boxHelp">Drag a box to move it, or its corner to resize it. With a box focused, arrow keys move it and Alt with arrow keys resizes it; hold Shift for bigger steps. While dragging, boxes snap to the center lines, the safe areas and the other layers; hold Option (Alt) to drag freely.</p>
                     </div>
                     <div role="tabpanel" id="panelDevices" class="tpl-tabpanel" aria-labelledby="tabDevices" hidden>

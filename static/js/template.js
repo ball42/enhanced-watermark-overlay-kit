@@ -319,7 +319,7 @@
       $('.tpl-preview').classList.remove('is-stale');
       state.contrastFixes = render.contrast || [];
       state.preflight = { rendered: true, target: body.target, warnings: render.warnings, kinds: render.kinds || [] };
-      showWarnings(render.warnings);
+      showWarnings(render.warnings, null, inSet() ? `No warnings on ${activeEntry().label}.` : null);
       showStress(body.renders.slice(1));
       state.lastImage = render.image;
       state.lastRendered = sent;
@@ -330,14 +330,13 @@
       };
       showWarnings(render.device_warnings, $('#deviceWarnings'),
         pickedDevices().length ? 'Fits every selected device.' : 'No devices selected.');
-      setWarningCount(render.warnings.length);
+      drawSetWarnings();
+      drawWarningTotals();
       const nd = render.device_warnings.length;
       $('#tabDevices').textContent = nd ? `Devices and safe areas (${nd})` : 'Devices and safe areas';
       const shownSize = canvasSize(activeIndex());
       const size = shownSize ? `${shownSize[0]}×${shownSize[1]} ` : '';
       setStatus(`Rendered ${size}with ${previewSubject()}.`);
-      const n = render.warnings.length;
-      announcePreview(n ? `Preview: ${n} warning${n > 1 ? 's' : ''}.` : 'Preview: no warnings.');
       drawPreflight();
     } catch (err) {
       if (err.name !== 'AbortError') {
@@ -447,22 +446,74 @@
     list.forEach((w) => {
       const li = document.createElement('li');
       li.className = blocked ? 'rb-alert is-blocked' : 'rb-alert rb-alert--warn';
-      // wallrender counts layers from 0; this page numbers them from 1.
-      // Each "layer N" becomes a button that selects that layer's box.
-      let at = 0;
-      w.replace(/\blayer (\d+)/g, (m, n, offset) => {
-        li.append(w.slice(at, offset));
-        const i = Number(n);
-        const layer = state.template.layers[i];
-        li.append(layer ? warnLayerButton(i, layer) : `layer ${i + 1}`);
-        at = offset + m.length;
-        return m;
-      });
-      li.append(w.slice(at));
+      appendWarning(li, w);
       const fixFrom = fix || (!target && !blocked ? sampleFix() : null);
       if (fixFrom) li.append(...contrastFixButtons(w, fixFrom));
       ul.append(li);
     });
+  }
+
+  // wallrender counts layers from 0; this page numbers them from 1.
+  // Each "layer N" becomes a button that selects that layer's box.
+  function appendWarning(li, w) {
+    let at = 0;
+    w.replace(/\blayer (\d+)/g, (m, n, offset) => {
+      li.append(w.slice(at, offset));
+      const i = Number(n);
+      const layer = state.template.layers[i];
+      li.append(layer ? warnLayerButton(i, layer) : `layer ${i + 1}`);
+      at = offset + m.length;
+      return m;
+    });
+    li.append(w.slice(at));
+  }
+
+  // ── Warnings on the other canvases of a set ──
+  // The stage renders the canvas being edited; set-preview renders the
+  // others (renderSetFrames) and lints each, so a name cut off on the iPad
+  // shows here while the iPhone is open, named by its canvas.
+
+  // [{ k, entry, warnings, kinds }] for every other canvas rendered so far.
+  function otherCanvasWarnings() {
+    if (!inSet() || !state.setFrames) return [];
+    return state.set.canvases.map((entry, k) => ({ k, entry, got: state.setFrames[entry.id] }))
+      .filter(({ k, got }) => k !== state.set.active && got && Array.isArray(got.warnings))
+      .map(({ k, entry, got }) => ({ k, entry, warnings: got.warnings, kinds: got.kinds || got.warnings.map(() => 'other') }));
+  }
+
+  // Whether an other canvas has not answered yet (just added, or switched to).
+  const otherCanvasesPending = () => inSet()
+    && otherCanvasWarnings().length < state.set.canvases.length - 1;
+
+  function drawSetWarnings() {
+    const ul = $('#setWarningList');
+    const others = otherCanvasWarnings().filter((o) => o.warnings.length);
+    ul.hidden = !others.length;
+    ul.replaceChildren(...others.flatMap(({ k, entry, warnings }) => warnings.map((w) => {
+      const li = el('li', 'rb-alert rb-alert--warn tpl-set-warning');
+      li.append(el('strong', '', `${entry.label}: `));
+      appendWarning(li, w);
+      const m = /\blayer (\d+)/.exec(w);
+      const go = el('button', 'tpl-warn-layer tpl-set-warning-go', `Edit on ${shortLabel(entry.label)}`);
+      go.type = 'button';
+      go.addEventListener('click', () => {
+        pickCanvas(k);
+        if (m) focusLayer(Number(m[1]));
+      });
+      li.append(' ', go);
+      return li;
+    })));
+  }
+
+  // The badge, the tab and the spoken outcome count every canvas.
+  function drawWarningTotals() {
+    const p = state.preflight;
+    if (!p || !p.rendered) return;
+    const others = otherCanvasWarnings().reduce((n, o) => n + o.warnings.length, 0);
+    const n = p.warnings.length + others;
+    setWarningCount(n);
+    announcePreview(n ? `Preview: ${n} warning${n > 1 ? 's' : ''}${others ? `, ${others} on other canvases` : ''}.`
+      : 'Preview: no warnings.');
   }
 
   // ── Contrast: a low-contrast warning carries its fix ──
@@ -560,7 +611,7 @@
       // A text placed on this canvas only gets its backdrop here only too.
       const k = activeIndex();
       let ownBox = null;
-      if (k && ownOn(i, k)) {
+      if (k && ownField(i, 'box', k)) {
         ownBox = body.panel.box;
         body.panel.box = panelAround(state.template.layers[i].box);
       } else if (k) {
@@ -629,21 +680,55 @@
         const kind = $('input[name="bgKind"]:checked').value;
         $('#bgColorRow').hidden = kind !== 'color';
         $('#bgAssetRow').hidden = kind !== 'asset';
-        state.template.background = kind === 'color'
+        setEditedBackground(kind === 'same' ? null : kind === 'color'
           ? { color: $('#bgColor').value.toUpperCase() }
-          : { asset: $('#bgAsset').value };
+          : { asset: $('#bgAsset').value });
         if (kind === 'asset' && !$('#bgAsset').value) return;
         schedulePreview();
       });
     });
     $('#bgColor').addEventListener('input', (e) => {
-      state.template.background = { color: e.target.value.toUpperCase() };
+      setEditedBackground({ color: e.target.value.toUpperCase() });
       schedulePreview();
     });
     $('#bgAsset').addEventListener('change', (e) => {
-      state.template.background = { asset: e.target.value };
+      setEditedBackground({ asset: e.target.value });
       schedulePreview();
     });
+  }
+
+  // The background the Canvas section edits: the first canvas's (the
+  // template's own), or on another canvas of a set that canvas's own, where
+  // none means "the same as the first canvas".
+  function editedBackground() {
+    const k = activeIndex();
+    return k ? state.set.canvases[k].background || null : state.template.background;
+  }
+
+  function setEditedBackground(bg) {
+    const k = activeIndex();
+    if (!k) {
+      state.template.background = bg;
+      return;
+    }
+    const entry = state.set.canvases[k];
+    if (bg) entry.background = bg; else delete entry.background;
+  }
+
+  // The Background fieldset for the canvas being edited.
+  function drawBackground() {
+    const k = activeIndex();
+    $('#bgLegend').textContent = k ? `Background on ${activeEntry().label}` : 'Background';
+    $('#bgSameLabel').hidden = !k;
+    const bg = editedBackground();
+    const kind = !bg ? 'same' : 'asset' in bg ? 'asset' : 'color';
+    $(`input[name="bgKind"][value="${kind}"]`).checked = true;
+    $('#bgColorRow').hidden = kind !== 'color';
+    $('#bgAssetRow').hidden = kind !== 'asset';
+    // "Same as iPhone" starts Color and Image from the first canvas's.
+    const shown = bg || state.template.background || {};
+    setAssetSelect($('#bgAsset'), shown.asset || '');
+    $('#bgColor').value = (shown.color || '#000000').slice(0, 7).toLowerCase();
   }
 
   // ── Assets ─────────────────────────────────────────
@@ -672,6 +757,7 @@
       ...t.layers.map((l) => l.type === 'image' && l.asset),
       ...Object.values(roles.variants || {}).map((v) => v.background && v.background.asset),
       ...['empty', 'default'].map((k) => ((roles[k] || {}).background || {}).asset),
+      ...(state.set ? state.set.canvases.map((c) => (c.background || {}).asset) : []),
     ];
     return [...new Set(ids.filter((id) => typeof id === 'string' && id))];
   }
@@ -757,7 +843,16 @@
   function removeAssetFromTemplate(id) {
     const uses = assetUses(id);
     const t = state.template;
-    t.layers = t.layers.filter((l) => !(l.type === 'image' && l.asset === id));
+    const gone = (l) => l.type === 'image' && l.asset === id;
+    let n = 0;
+    const map = t.layers.map((l) => (gone(l) ? -1 : n++));
+    t.layers = t.layers.filter((l) => !gone(l));
+    remapOwn((j) => map[j]); // a set's own positions follow their layers
+    if (state.set) {
+      state.set.canvases.forEach((c) => {
+        if (c.background && c.background.asset === id) delete c.background; // back to the first canvas's
+      });
+    }
     if (t.background && t.background.asset === id) {
       t.background = { color: t.background.color || '#0B2545' };
       if (!t.canvas) t.canvas = { width: 1290, height: 2796 }; // a color background needs a size
@@ -766,7 +861,7 @@
     [...Object.values(roles.variants || {}), roles.empty, roles.default].forEach((v) => {
       if (v && v.background && v.background.asset === id) delete v.background;
     });
-    loadTemplate(t, state.roleLabels);
+    loadTemplate(t, state.roleLabels, state.set ? state.set.canvases : null, state.set ? state.set.active : 0);
     ioStatus(`Removed ${id} from the template (${inWords(uses)}). Undo puts it back.`);
   }
 
@@ -794,7 +889,7 @@
     });
     // The template's own background is drawn from the template, not the
     // select, so a missing id survives a library reload.
-    const bg = state.template.background || {};
+    const bg = editedBackground() || {};
     setAssetSelect($('#bgAsset'), bg.asset || $('#bgAsset').value);
     drawLayers();
     drawProperties();
@@ -819,6 +914,11 @@
       const bg = (roles[k] || {}).background;
       if (bg && bg.asset === id) uses.push(`the background for "${card}"`);
     });
+    if (state.set) {
+      state.set.canvases.forEach((c) => {
+        if (c.background && c.background.asset === id) uses.push(`the ${c.label} background`);
+      });
+    }
     return uses;
   }
 
@@ -1013,7 +1113,8 @@
     }
     const own = ownOn(i, k);
     const short = shortLabel(activeEntry().label);
-    const wanted = own ? `own:${short}` : `linked:${firstShort()}`;
+    const what = own ? ownWhat(i, k) : '';
+    const wanted = own ? `own:${short}:${what}` : `linked:${firstShort()}`;
     if (span.dataset.shows === wanted) return; // keep a focused Relink in place
     span.dataset.shows = wanted;
     if (!own) {
@@ -1023,8 +1124,8 @@
       span.replaceChildren(chip);
       return;
     }
-    const chip = el('span', 'rb-badge rb-badge--warn tpl-link-chip', `◆ ${short} position`);
-    chip.title = `Placed on the ${short} only`;
+    const chip = el('span', 'rb-badge rb-badge--warn tpl-link-chip', `◆ ${short} ${what}`);
+    chip.title = what === 'size' ? `Sized on the ${short} only` : `Placed on the ${short} only`;
     const again = iconButton('Relink', `Relink layer ${i + 1} to the ${firstShort()} layout`, false, () => relink(i));
     again.classList.add('layer-relink');
     span.replaceChildren(chip, again);
@@ -1119,8 +1220,10 @@
     // Placed on this canvas only: the copy goes just below it here too.
     const k = activeIndex();
     if (ownOn(i, k)) {
-      const o = state.set.canvases[k].layers[i].box;
-      state.set.canvases[k].layers[i + 1] = { box: clampBox({ ...o, y: o.y + o.h + 0.02 }) };
+      const own = clone(state.set.canvases[k].layers[i]); // its own size comes too
+      const o = own.box;
+      if (o) own.box = clampBox({ ...o, y: o.y + o.h + 0.02 });
+      state.set.canvases[k].layers[i + 1] = own;
     }
     select(i + 1);
     schedulePreview();
@@ -1157,7 +1260,7 @@
           layer.box = panelAround(under.box);
           const at = state.selected;
           const k = activeIndex();
-          const own = ownOn(at, k) ? panelAround(boxAt(at)) : null; // behind it here, where it sits on this canvas
+          const own = ownField(at, 'box', k) ? panelAround(boxAt(at)) : null; // behind it here, where it sits on this canvas
           state.template.layers.splice(at, 0, layer);
           insertedAt(at);
           if (own) state.set.canvases[k].layers[at] = { box: own };
@@ -1189,17 +1292,24 @@
     $$('[data-box]').forEach((input) => {
       input.value = box[input.dataset.box];
     });
-    const k = activeIndex();
-    $('#boxLegend').textContent = !k ? (inSet() ? `Box on ${state.set.canvases[0].label}, and every linked canvas` : 'Box')
-      : `Box on ${activeEntry().label}${ownOn(state.selected, k) ? ', its own position' : ' (changing it unlinks it)'}`;
+    drawBoxLegend();
     const panel = $(`#propsSection [data-kind="${layer.type}"]`);
     panel.querySelectorAll('[data-prop]').forEach((input) => {
-      const value = layer[input.dataset.prop];
+      const value = SIZE_KEYS.includes(input.dataset.prop) ? sizeOn(state.selected, input.dataset.prop)
+        : layer[input.dataset.prop];
       if (input.classList.contains('asset-select')) setAssetSelect(input, value || '');
       else if (input.type === 'checkbox') input.checked = Boolean(value);
       else if (input.type === 'color') input.value = (value || defaultColor(input)).slice(0, 7);
       else input.value = value === undefined ? (PROP_DEFAULTS[input.dataset.prop] ?? '') : value;
     });
+  }
+
+  // Whose box the X, Y, W and H fields edit, redrawn as soon as an edit
+  // gives the layer a position of its own.
+  function drawBoxLegend() {
+    const k = activeIndex();
+    $('#boxLegend').textContent = !k ? (inSet() ? `Box on ${state.set.canvases[0].label}, and every linked canvas` : 'Box')
+      : `Box on ${activeEntry().label}${ownField(state.selected, 'box', k) ? ', its own position' : ' (changing it unlinks it)'}`;
   }
 
   function defaultColor(input) {
@@ -1214,6 +1324,7 @@
         if (Number.isFinite(n)) {
           const i = state.selected;
           setBox(i, { ...boxAt(i), [input.dataset.box]: n });
+          drawBoxLegend();
           drawLayers();
           schedulePreview();
         }
@@ -1224,6 +1335,12 @@
       input.addEventListener(event, () => {
         const layer = current();
         const key = input.dataset.prop;
+        if (activeIndex() && SIZE_KEYS.includes(key)) {
+          const n = parseFloat(input.value);
+          if (Number.isFinite(n)) setOwnSize(state.selected, key, n);
+          else if (input.dataset.optional !== undefined) setOwnSize(state.selected, key, null);
+          return;
+        }
         if (input.type === 'checkbox') {
           if (input.checked) layer[key] = true; else delete layer[key];
         } else if (input.dataset.type === 'number') {
@@ -1346,8 +1463,9 @@
   function placeFrame(frame, layer, i) {
     const b = boxAt(i);
     const k = activeIndex();
-    const where = !k ? '' : ownOn(i, k) ? `, ${shortLabel(activeEntry().label)} position` : `, linked to ${firstShort()}`;
-    frame.classList.toggle('is-own', ownOn(i, k));
+    const placed = ownField(i, 'box', k);
+    const where = !k ? '' : placed ? `, ${shortLabel(activeEntry().label)} position` : `, linked to ${firstShort()}`;
+    frame.classList.toggle('is-own', placed);
     Object.assign(frame.style, {
       left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%`,
     });
@@ -1355,7 +1473,7 @@
     frame.classList.toggle('tag-inside', b.y < 0.02); // no room for the tag above the box
     frame.classList.toggle('is-hidden', state.hidden.has(layer));
     frame.querySelector('.tpl-boxlabel').textContent = state.hidden.has(layer) ? `${i + 1} hidden`
-      : `${i + 1}${ownOn(i, k) ? ' ◆' : ''}`;
+      : `${i + 1}${placed ? ' ◆' : ''}`;
     frame.setAttribute('aria-label', `Layer ${i + 1} box (${layer.type}${state.hidden.has(layer) ? ', hidden' : ''}${where}): `
       + `x ${b.x}, y ${b.y}, width ${b.w}, height ${b.h}${i === state.selected ? ', editing' : ''}`);
   }
@@ -1395,7 +1513,7 @@
   }
 
   function commitBox(i, box) {
-    const linked = activeIndex() && !ownOn(i);
+    const linked = activeIndex() && !ownField(i, 'box');
     setBox(i, box);
     if (i === state.selected) {
       $$('[data-box]').forEach((input) => {
@@ -1480,6 +1598,7 @@
   const SET_CANVASES = JSON.parse(document.getElementById('setCanvases').textContent);
   const SET_KIND = 'wallrender-set';
   const MAX_TEXT_SIZE = 0.5; // wallrender.schema
+  const SIZE_KEYS = ['size', 'min_size']; // what a canvas may size on its own (wallrender.sets.LAYOUT_FIELDS)
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const round5 = (n) => Math.round(n * 100000) / 100000;
 
@@ -1546,7 +1665,7 @@
     const t = clone(base);
     const src = canvasSize(0);
     t.canvas = { ...entry.canvas };
-    if (entry.background && !isMissing(entry.background.asset)) t.background = clone(entry.background);
+    if (usableBackground(entry.background)) t.background = clone(entry.background);
     t.layers.forEach((l) => Object.assign(l, relayout(l, src, canvasSize(k))));
     Object.entries(entry.layers).forEach(([i, fields]) => {
       if (t.layers[i]) Object.assign(t.layers[i], clone(fields));
@@ -1554,7 +1673,59 @@
     return t;
   }
 
+  // A canvas's own background that can be drawn: a color, or an image
+  // that is picked and in the library. Anything else falls back to the first
+  // canvas's, as wallrender draws a canvas with no background of its own.
+  const usableBackground = (bg) => Boolean(bg && (bg.color || (bg.asset && !isMissing(bg.asset))));
+
   const ownOn = (i, k = activeIndex()) => Boolean(k && state.set.canvases[k].layers[i]);
+
+  // Whether layer i has its own `box`, `size` or `min_size` on canvas k.
+  const ownField = (i, key, k = activeIndex()) => Boolean(k && state.set.canvases[k].layers[i]
+    && key in state.set.canvases[k].layers[i]);
+
+  // What a canvas gives a layer of its own, in words: "position", "size", or both.
+  function ownWhat(i, k = activeIndex()) {
+    const own = (k && state.set.canvases[k].layers[i]) || {};
+    const parts = [];
+    if ('box' in own) parts.push('position');
+    if (SIZE_KEYS.some((key) => key in own)) parts.push('size');
+    return parts.join(' and ');
+  }
+
+  // A text size as the canvas being edited draws it: its own, or the first
+  // canvas's scaled the way wallrender lays a linked layer out.
+  function sizeOn(i, key) {
+    const k = activeIndex();
+    const layer = state.template.layers[i];
+    if (!k) return layer[key];
+    const own = state.set.canvases[k].layers[i];
+    if (own && key in own) return own[key];
+    return relayout(layer, canvasSize(0), canvasSize(k))[key];
+  }
+
+  // Typing a size on another canvas gives the layer a size of its own
+  // there (null takes an own smallest size away). The smallest size never
+  // ends above the size, so the canvas stays valid for wallrender.
+  function setOwnSize(i, key, n) {
+    const k = activeIndex();
+    const entry = state.set.canvases[k];
+    const first = !SIZE_KEYS.some((s) => ownField(i, s, k));
+    const own = { ...(entry.layers[i] || {}) };
+    if (n === null) delete own[key]; else own[key] = n;
+    const size = 'size' in own ? own.size : sizeOn(i, 'size');
+    const min = 'min_size' in own ? own.min_size : sizeOn(i, 'min_size');
+    if (size !== undefined && min !== undefined && min > size) {
+      if (key === 'min_size') own.min_size = size; else own.min_size = n;
+    }
+    if (Object.keys(own).length) entry.layers[i] = own; else delete entry.layers[i];
+    drawLayers();
+    schedulePreview();
+    if (first && n !== null) {
+      sayStatus(`Layer ${i + 1} now has its own ${shortLabel(activeEntry().label)} size. `
+        + `Relink puts it back on the ${firstShort()} layout.`);
+    }
+  }
 
   // Where layer i sits on the canvas being edited.
   function boxAt(i) {
@@ -1597,7 +1768,7 @@
   function setFile(base, keep = null) {
     const canvases = state.set.canvases.map((entry, k) => {
       const out = { id: entry.id, label: entry.label, canvas: { ...(k ? entry.canvas : base.canvas) }, layers: {} };
-      if (k && entry.background) out.background = clone(entry.background);
+      if (k && entry.background && (entry.background.color || entry.background.asset)) out.background = clone(entry.background);
       if (k) {
         Object.entries(entry.layers).forEach(([i, fields]) => {
           const n = keep ? keep.indexOf(Number(i)) : Number(i);
@@ -1680,6 +1851,7 @@
   function afterCanvasChange(edited = true) {
     applyCanvasDevices();
     drawSet();
+    drawBackground();
     drawLayers();
     drawProperties();
     if (edited) schedulePreview(); else queuePreview();
@@ -1819,8 +1991,11 @@
     if (!inSet()) return;
     const n = state.template.layers.length;
     const parts = state.set.canvases.slice(1).map((entry) => {
-      const own = Object.keys(entry.layers).length;
-      return `${entry.label}: ${own} own position${own === 1 ? '' : 's'}, ${n - own} linked`;
+      const owns = Object.values(entry.layers);
+      const placed = owns.filter((f) => 'box' in f).length;
+      const sized = owns.filter((f) => SIZE_KEYS.some((key) => key in f)).length;
+      return `${entry.label}: ${placed} own position${placed === 1 ? '' : 's'}`
+        + `${sized ? `, ${sized} own size${sized === 1 ? '' : 's'}` : ''}, ${n - owns.length} linked`;
     });
     $('#setSummary').textContent = `✓ Words, colours and QR data shared by every canvas · ${parts.join(' · ')}`;
   }
@@ -1836,6 +2011,16 @@
 
   let setController = null;
 
+  // The set the frames render: like previewBase(), a canvas background
+  // missing from the library is left out (that canvas shows the first's).
+  function previewSet() {
+    const tset = setFile(previewBase());
+    tset.canvases.forEach((c) => {
+      if (c.background && !usableBackground(c.background)) delete c.background;
+    });
+    return tset;
+  }
+
   // The canvases beside the stage, rendered by wallrender from the set
   // itself (sets.expand), so they show what each device gets.
   async function renderSetFrames() {
@@ -1847,7 +2032,7 @@
       const resp = await fetch('/api/template/set-preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ set: setFile(previewBase()), values: previewValues(), skip: [active] }),
+        body: JSON.stringify({ set: previewSet(), values: previewValues(), skip: [active] }),
         signal: setController.signal,
       });
       const body = await readJson(resp);
@@ -1858,6 +2043,9 @@
       state.setFrames = Object.fromEntries(body.canvases.map((c) => [c.id, c]));
       drawFrames();
       drawSetSummary();
+      drawSetWarnings();
+      drawWarningTotals();
+      drawPreflight();
     } catch (err) {
       if (err.name !== 'AbortError') $('#setSummary').textContent = '✕ Not rendered: could not reach EWOK.';
     }
@@ -3483,12 +3671,7 @@
     $('#canvasWidth').value = t.canvas ? t.canvas.width : '';
     $('#canvasHeight').value = t.canvas ? t.canvas.height : '';
     applyCanvasDevices();
-    const isAsset = Boolean(t.background && t.background.asset);
-    $(`input[name="bgKind"][value="${isAsset ? 'asset' : 'color'}"]`).checked = true;
-    $('#bgColorRow').hidden = isAsset;
-    $('#bgAssetRow').hidden = !isAsset;
-    if (isAsset) setAssetSelect($('#bgAsset'), t.background.asset);
-    else $('#bgColor').value = (t.background.color || '#000000').slice(0, 7).toLowerCase();
+    drawBackground();
     state.roleLabels = roleLabels;
     drawSet();
     $('#personFields').checked = t.person_fields === true;
@@ -3670,7 +3853,7 @@
   function showWarningsTab() {
     $('#tabWarnings').click();
     $('#stage').scrollIntoView({ block: 'nearest' });
-    const first = $('#warningList button');
+    const first = $('#warningList button') || $('#setWarningList button');
     if (first) first.focus({ preventScroll: true });
     closePreflight();
   }
@@ -3700,21 +3883,37 @@
       return { state: 'info', text: 'Device check is out of date', action: ['Check again', checkFleet] };
     }
     const fit = fleetResults.filter((r) => !r.warnings.length).length;
+    // The device check renders the canvas being edited, so a set names it.
+    const where = inSet() ? ` on ${shortLabel(activeEntry().label)}` : '';
     return fit === n
-      ? { state: 'ok', text: `${fit.toLocaleString()} of ${plural(n, 'device')} fit` }
-      : { state: 'warn', text: `${fit.toLocaleString()} of ${plural(n, 'device')} fit`, action: ['Show', () => showFleet('attention')] };
+      ? { state: 'ok', text: `${fit.toLocaleString()} of ${plural(n, 'device')} fit${where}` }
+      : { state: 'warn', text: `${fit.toLocaleString()} of ${plural(n, 'device')} fit${where}`, action: ['Show', () => showFleet('attention')] };
   }
 
+  // In a set it counts every canvas, and names the ones that warn.
   function warningLine(p) {
     const kinds = p.kinds.length === p.warnings.length ? p.kinds : p.warnings.map(() => 'other');
     const counts = {};
-    kinds.filter((k) => k !== 'target').forEach((k) => { counts[k] = (counts[k] || 0) + 1; });
+    const add = (k) => { counts[k] = (counts[k] || 0) + 1; };
+    const mine = kinds.filter((k) => k !== 'target');
+    mine.forEach(add);
+    const others = otherCanvasWarnings();
+    others.forEach((o) => o.kinds.forEach(add));
     const total = Object.values(counts).reduce((a, b) => a + b, 0);
-    if (!total) return { state: 'ok', text: 'No warnings on the sample device' };
+    if (!total) {
+      if (otherCanvasesPending()) return { state: 'info', text: 'Checking the other canvases…' };
+      return { state: 'ok', text: inSet() ? `No warnings on any of the ${state.set.canvases.length} canvases`
+        : 'No warnings on the sample device' };
+    }
     const keys = Object.keys(counts);
-    const text = keys.length === 1
+    let text = keys.length === 1
       ? `${total} ${KIND_WORDS[keys[0]] || keys[0]} warning${total === 1 ? '' : 's'}`
       : `${plural(total, 'warning')}: ${keys.map((k) => `${counts[k]} ${KIND_WORDS[k] || k}`).join(', ')}`;
+    if (inSet()) {
+      const named = state.set.canvases.filter((entry, k) => (k === state.set.active ? mine.length
+        : others.some((o) => o.k === k && o.warnings.length))).map((entry) => shortLabel(entry.label));
+      text += ` on ${inWords(named)}`;
+    }
     return { state: 'warn', text, action: ['Show', showWarningsTab] };
   }
 

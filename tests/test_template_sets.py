@@ -73,6 +73,20 @@ def test_set_preview_names_own_positions_and_every_box(client):
     assert ipad["boxes"][2] == own
 
 
+def test_set_preview_lints_each_canvas_with_the_kind_of_each_warning(client):
+    """A name squeezed on the iPad only warns on the iPad, so the page can
+    show it while the iPhone is being edited."""
+    upload_logo(client)
+    tset = kiosk_set()
+    tset["canvases"][1]["layers"]["1"] = {"box": {"x": 0.45, "y": 0.54, "w": 0.06, "h": 0.05}}
+    resp = client.post("/api/template/set-preview", json={"set": tset, "values": VALUES})
+    iphone, ipad = resp.get_json()["canvases"]
+    assert iphone["warnings"] == [] and iphone["kinds"] == []
+    assert any(w.startswith("layer 1:") for w in ipad["warnings"]), ipad["warnings"]
+    assert len(ipad["kinds"]) == len(ipad["warnings"])
+    assert set(ipad["kinds"]) <= {"shrank", "cut_off", "too_small"}
+
+
 def test_set_preview_skips_the_canvas_the_page_renders(client):
     upload_logo(client)
     resp = client.post("/api/template/set-preview",
