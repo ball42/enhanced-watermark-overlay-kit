@@ -52,6 +52,8 @@
     contrastFixes: [], // the sample render's low-contrast text layers and the colour that passes
     preflight: null, // the last preview, for "Ready for JAWA?": { rendered, target, warnings, kinds }
     safeLines: { x: [], y: [] }, // safe-area and crop edges of the guide device, for snapping
+    set: null, // a template set: { canvases: [{ id, label, canvas, background?, layers }], active }
+    setFrames: null, // the other canvases' last renders, by canvas id
   };
 
   // ── Preview ────────────────────────────────────────
@@ -69,7 +71,10 @@
   function saveDraft() {
     try {
       // Role labels ride with the draft, not the template: wallrender has no field for them.
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ template: state.template, roleLabels: state.roleLabels }));
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({
+        template: state.template, roleLabels: state.roleLabels,
+        canvases: state.set ? state.set.canvases : null, active: state.set ? state.set.active : 0,
+      }));
     } catch (err) { /* storage full or blocked: the tab still works */ }
   }
 
@@ -79,7 +84,9 @@
       if (draft && Array.isArray(draft.layers)) draft = { template: draft, roleLabels: {} }; // the old shape
       if (!draft || typeof draft !== 'object' || !draft.template || !Array.isArray(draft.template.layers)) return null;
       const labels = draft.roleLabels;
-      return { template: draft.template, roleLabels: labels && typeof labels === 'object' ? labels : {} };
+      const canvases = Array.isArray(draft.canvases) && draft.canvases.length > 1 ? draft.canvases : null;
+      return { template: draft.template, roleLabels: labels && typeof labels === 'object' ? labels : {},
+        canvases, active: Number.isInteger(draft.active) ? draft.active : 0 };
     } catch (err) {
       return null;
     }
@@ -87,8 +94,9 @@
 
   function restoreDraft(draft) {
     try {
-      loadTemplate(draft.template, draft.roleLabels);
-      ioStatus('Restored your last draft.');
+      loadTemplate(draft.template, draft.roleLabels, draft.canvases, draft.active);
+      ioStatus(draft.canvases ? `Restored your last draft: a set of ${draft.canvases.length} canvases.`
+        : 'Restored your last draft.');
     } catch (err) {
       loadTemplate(newTemplate());
       ioStatus('Your last draft could not be opened, so this is a new template.');
@@ -114,7 +122,7 @@
   let historyTimer = null;
 
   function snapshot() {
-    return JSON.stringify(state.template);
+    return JSON.stringify({ template: state.template, canvases: state.set ? state.set.canvases : null });
   }
 
   function recordHistory() {
@@ -152,7 +160,10 @@
     to.push(shown);
     shown = from.pop();
     const selected = state.selected;
-    loadTemplate(JSON.parse(shown), state.roleLabels); // labels are not in the snapshot; keep them
+    const was = JSON.parse(shown);
+    const active = state.set ? state.set.active : 0;
+    // Labels are not in the snapshot; keep them. Stay on the same canvas when it is still there.
+    loadTemplate(was.template, state.roleLabels, was.canvases, active);
     clearTimeout(historyTimer); // loadTemplate's own change is this step
     historyTimer = null;
     state.selected = Math.min(Math.max(selected, 0), state.template.layers.length - 1);
@@ -225,7 +236,12 @@
     }
   }
 
+  // What the stage renders: the canvas being edited.
   function previewable() {
+    return canvasTemplate(previewBase(), activeIndex());
+  }
+
+  function previewBase() {
     // Like exportable(), but an image layer with no asset yet becomes an
     // invisible panel instead of being dropped, so wallrender's layer
     // numbers in warnings match this page's layer list.
@@ -259,6 +275,7 @@
     if (previewController) previewController.abort();
     previewController = new AbortController();
     setStatus('Rendering…');
+    renderSetFrames();
     const sent = { template: previewable(), values: previewValues() };
     try {
       const resp = await fetch('/api/template/preview', {
@@ -316,7 +333,8 @@
       setWarningCount(render.warnings.length);
       const nd = render.device_warnings.length;
       $('#tabDevices').textContent = nd ? `Devices and safe areas (${nd})` : 'Devices and safe areas';
-      const size = state.template.canvas ? `${state.template.canvas.width}×${state.template.canvas.height} ` : '';
+      const shownSize = canvasSize(activeIndex());
+      const size = shownSize ? `${shownSize[0]}×${shownSize[1]} ` : '';
       setStatus(`Rendered ${size}with ${previewSubject()}.`);
       const n = render.warnings.length;
       announcePreview(n ? `Preview: ${n} warning${n > 1 ? 's' : ''}.` : 'Preview: no warnings.');
@@ -537,7 +555,20 @@
     }
     const shade = body.panel.color === '#000000' ? 'dark' : 'light';
     applyContrastFix(say, () => {
+      // Worked out on the canvas being edited: on another canvas of a set,
+      // its box goes back to the first canvas, so the backdrop stays linked.
+      // A text placed on this canvas only gets its backdrop here only too.
+      const k = activeIndex();
+      let ownBox = null;
+      if (k && ownOn(i, k)) {
+        ownBox = body.panel.box;
+        body.panel.box = panelAround(state.template.layers[i].box);
+      } else if (k) {
+        body.panel.box = toFirstBox(body.panel.box, k);
+      }
       state.template.layers.splice(i, 0, body.panel);
+      insertedAt(i);
+      if (ownBox) state.set.canvases[k].layers[i] = { box: ownBox };
       if (state.selected >= i) state.selected += 1;
     }, body.from, body.to, `Added a ${shade} backdrop at ${Math.round(body.panel.opacity * 100)}% opacity as layer ${i + 1}, `
       + `just behind the text (now layer ${i + 2})${fixWhere(from)}`);
@@ -944,7 +975,8 @@
       pick.addEventListener('click', () => select(i));
       const hide = iconButton('Hide', `Hide layer ${i + 1}`, false, () => toggleHidden(i));
       hide.classList.add('layer-hide');
-      li.append(pick, hide,
+      const link = el('span', 'layer-link');
+      li.append(pick, link, hide,
         iconButton('Up', `Move layer ${i + 1} up`, i === 0, () => move(i, -1), 'icon'),
         iconButton('Down', `Move layer ${i + 1} down`, i === state.template.layers.length - 1, () => move(i, 1), 'icon'),
         iconButton('Copy', `Copy layer ${i + 1}`, false, () => copy(i)),
@@ -966,6 +998,36 @@
     const toggle = li.querySelector('.layer-hide');
     toggle.textContent = hidden ? 'Show' : 'Hide';
     toggle.setAttribute('aria-pressed', String(hidden));
+    drawLinkChip(li.querySelector('.layer-link'), i);
+  }
+
+  // On another canvas of a set: whether the layer follows the first canvas
+  // (Linked) or sits somewhere of its own here, with Relink to undo that.
+  // A word and a mark each, never the colour alone.
+  function drawLinkChip(span, i) {
+    const k = activeIndex();
+    span.hidden = !k;
+    if (!k) {
+      span.replaceChildren();
+      return;
+    }
+    const own = ownOn(i, k);
+    const short = shortLabel(activeEntry().label);
+    const wanted = own ? `own:${short}` : `linked:${firstShort()}`;
+    if (span.dataset.shows === wanted) return; // keep a focused Relink in place
+    span.dataset.shows = wanted;
+    if (!own) {
+      const chip = el('span', 'rb-badge rb-badge--info tpl-link-chip');
+      chip.append(icon('fa-link'), ` Linked`);
+      chip.title = `Follows the ${firstShort()} layout`;
+      span.replaceChildren(chip);
+      return;
+    }
+    const chip = el('span', 'rb-badge rb-badge--warn tpl-link-chip', `◆ ${short} position`);
+    chip.title = `Placed on the ${short} only`;
+    const again = iconButton('Relink', `Relink layer ${i + 1} to the ${firstShort()} layout`, false, () => relink(i));
+    again.classList.add('layer-relink');
+    span.replaceChildren(chip, again);
   }
 
   function toggleHidden(i) {
@@ -996,7 +1058,7 @@
     icon: 'rb-btn rb-btn--ghost rb-btn--sm ewok-btn--icon',
     delete: 'rb-btn rb-btn--outline rb-btn--sm ewok-btn--danger',
   };
-  const ROW_ICONS = { Up: 'fa-arrow-up', Down: 'fa-arrow-down', Delete: 'fa-trash' };
+  const ROW_ICONS = { Up: 'fa-arrow-up', Down: 'fa-arrow-down', Delete: 'fa-trash', Relink: 'fa-link' };
 
   function iconButton(text, label, disabled, onClick, kind = 'ghost') {
     const b = document.createElement('button');
@@ -1026,6 +1088,7 @@
     const layers = state.template.layers;
     const [layer] = layers.splice(i, 1);
     layers.splice(i + delta, 0, layer);
+    remapOwn((j) => (j === i ? i + delta : j === i + delta ? i : j));
     state.selected = i + delta;
     drawLayers();
     drawProperties();
@@ -1052,6 +1115,13 @@
     const b = layer.box;
     layer.box = clampBox({ ...b, y: b.y + b.h + 0.02 });
     state.template.layers.splice(i + 1, 0, layer);
+    insertedAt(i + 1);
+    // Placed on this canvas only: the copy goes just below it here too.
+    const k = activeIndex();
+    if (ownOn(i, k)) {
+      const o = state.set.canvases[k].layers[i].box;
+      state.set.canvases[k].layers[i + 1] = { box: clampBox({ ...o, y: o.y + o.h + 0.02 }) };
+    }
     select(i + 1);
     schedulePreview();
     focusRow(i + 1);
@@ -1059,12 +1129,22 @@
 
   function remove(i) {
     state.template.layers.splice(i, 1);
+    remapOwn((j) => (j === i ? -1 : j > i ? j - 1 : j));
     state.selected = Math.min(state.selected, state.template.layers.length - 1);
     drawLayers();
     drawProperties();
     schedulePreview();
     // The layer that took its place, or the new last one.
     focusRow(Math.min(i, state.template.layers.length - 1));
+  }
+
+  // A panel's box behind a layer's box, a margin larger.
+  function panelAround(b) {
+    const x = Math.max(0, b.x - PANEL_MARGIN);
+    const y = Math.max(0, b.y - PANEL_MARGIN);
+    return { x: round(x), y: round(y),
+      w: round(Math.min(1, b.x + b.w + PANEL_MARGIN) - x),
+      h: round(Math.min(1, b.y + b.h + PANEL_MARGIN) - y) };
   }
 
   function bindLayerButtons() {
@@ -1074,14 +1154,14 @@
         const under = current();
         if (layer.type === 'panel' && under) {
           // Behind the selected layer, a margin larger than it.
-          const b = under.box;
-          const x = Math.max(0, b.x - PANEL_MARGIN);
-          const y = Math.max(0, b.y - PANEL_MARGIN);
-          layer.box = { x: round(x), y: round(y),
-            w: round(Math.min(1, b.x + b.w + PANEL_MARGIN) - x),
-            h: round(Math.min(1, b.y + b.h + PANEL_MARGIN) - y) };
-          state.template.layers.splice(state.selected, 0, layer);
-          select(state.selected);
+          layer.box = panelAround(under.box);
+          const at = state.selected;
+          const k = activeIndex();
+          const own = ownOn(at, k) ? panelAround(boxAt(at)) : null; // behind it here, where it sits on this canvas
+          state.template.layers.splice(at, 0, layer);
+          insertedAt(at);
+          if (own) state.set.canvases[k].layers[at] = { box: own };
+          select(at);
         } else {
           state.template.layers.push(layer);
           select(state.template.layers.length - 1);
@@ -1105,9 +1185,13 @@
     $$('#propsSection [data-kind]').forEach((el) => {
       el.hidden = el.dataset.kind !== layer.type;
     });
+    const box = boxAt(state.selected);
     $$('[data-box]').forEach((input) => {
-      input.value = layer.box[input.dataset.box];
+      input.value = box[input.dataset.box];
     });
+    const k = activeIndex();
+    $('#boxLegend').textContent = !k ? (inSet() ? `Box on ${state.set.canvases[0].label}, and every linked canvas` : 'Box')
+      : `Box on ${activeEntry().label}${ownOn(state.selected, k) ? ', its own position' : ' (changing it unlinks it)'}`;
     const panel = $(`#propsSection [data-kind="${layer.type}"]`);
     panel.querySelectorAll('[data-prop]').forEach((input) => {
       const value = layer[input.dataset.prop];
@@ -1128,8 +1212,9 @@
       input.addEventListener('input', () => {
         const n = parseFloat(input.value);
         if (Number.isFinite(n)) {
-          current().box[input.dataset.box] = n;
-          drawOverlay();
+          const i = state.selected;
+          setBox(i, { ...boxAt(i), [input.dataset.box]: n });
+          drawLayers();
           schedulePreview();
         }
       });
@@ -1213,7 +1298,7 @@
     ys.push(...state.safeLines.y);
     state.template.layers.forEach((l, j) => {
       if (j === i || state.hidden.has(l)) return;
-      const b = l.box;
+      const b = boxAt(j);
       const label = `aligns with Layer ${j + 1}`;
       [b.x, b.x + b.w / 2, b.x + b.w].forEach((at) => xs.push({ at, label }));
       [b.y, b.y + b.h / 2, b.y + b.h].forEach((at) => ys.push({ at, label }));
@@ -1259,15 +1344,19 @@
   }
 
   function placeFrame(frame, layer, i) {
-    const b = layer.box;
+    const b = boxAt(i);
+    const k = activeIndex();
+    const where = !k ? '' : ownOn(i, k) ? `, ${shortLabel(activeEntry().label)} position` : `, linked to ${firstShort()}`;
+    frame.classList.toggle('is-own', ownOn(i, k));
     Object.assign(frame.style, {
       left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%`,
     });
     frame.classList.toggle('selected', i === state.selected);
     frame.classList.toggle('tag-inside', b.y < 0.02); // no room for the tag above the box
     frame.classList.toggle('is-hidden', state.hidden.has(layer));
-    frame.querySelector('.tpl-boxlabel').textContent = state.hidden.has(layer) ? `${i + 1} hidden` : String(i + 1);
-    frame.setAttribute('aria-label', `Layer ${i + 1} box (${layer.type}${state.hidden.has(layer) ? ', hidden' : ''}): `
+    frame.querySelector('.tpl-boxlabel').textContent = state.hidden.has(layer) ? `${i + 1} hidden`
+      : `${i + 1}${ownOn(i, k) ? ' ◆' : ''}`;
+    frame.setAttribute('aria-label', `Layer ${i + 1} box (${layer.type}${state.hidden.has(layer) ? ', hidden' : ''}${where}): `
       + `x ${b.x}, y ${b.y}, width ${b.w}, height ${b.h}${i === state.selected ? ', editing' : ''}`);
   }
 
@@ -1306,13 +1395,21 @@
   }
 
   function commitBox(i, box) {
-    state.template.layers[i].box = box;
+    const linked = activeIndex() && !ownOn(i);
+    setBox(i, box);
     if (i === state.selected) {
       $$('[data-box]').forEach((input) => {
         input.value = box[input.dataset.box];
       });
     }
-    drawOverlay();
+    if (linked) {
+      // It just left the first canvas's layout: say so on its row and box.
+      drawLayers();
+      drawProperties();
+      sayStatus(`Layer ${i + 1} now has its own ${shortLabel(activeEntry().label)} position. Relink puts it back on the ${firstShort()} layout.`);
+    } else {
+      drawOverlay();
+    }
     schedulePreview();
   }
 
@@ -1322,7 +1419,7 @@
     const i = Number(frame.dataset.index);
     if (i !== state.selected) select(i);
     const stage = $('#stage').getBoundingClientRect();
-    const start = { ...state.template.layers[i].box };
+    const start = { ...boxAt(i) };
     const resizing = event.target.classList.contains('tpl-resize');
     const sx = event.clientX;
     const sy = event.clientY;
@@ -1362,13 +1459,419 @@
     event.preventDefault();
     const i = Number(event.currentTarget.dataset.index);
     const step = event.shiftKey ? 0.05 : 0.005;
-    const b = state.template.layers[i].box;
+    const b = boxAt(i);
     const box = event.altKey
       ? clampBox({ ...b, w: b.w + dir[0] * step, h: b.h + dir[1] * step })
       : clampBox(snapBox(clampBox({ ...b, x: b.x + dir[0] * step, y: b.y + dir[1] * step })));
     commitBox(i, box);
     clearTimeout(nudge.guideTimer);
     nudge.guideTimer = setTimeout(hideGuides, 800);
+  }
+
+  // ── Template sets: one design on several canvases ──
+  // A set keeps the design once (state.template, laid out on the first
+  // canvas) and, for each other canvas, only the boxes placed there by hand
+  // (wallrender.sets). A layer with no box of its own on a canvas is linked:
+  // it is laid out from the first canvas, so moving it there moves it here.
+  // Dragging a box on another canvas gives it a position of its own there;
+  // Relink takes that away. The stage shows the canvas being edited and
+  // the other canvases are drawn beside it.
+
+  const SET_CANVASES = JSON.parse(document.getElementById('setCanvases').textContent);
+  const SET_KIND = 'wallrender-set';
+  const MAX_TEXT_SIZE = 0.5; // wallrender.schema
+  const clone = (o) => JSON.parse(JSON.stringify(o));
+  const round5 = (n) => Math.round(n * 100000) / 100000;
+
+  const inSet = () => Boolean(state.set && state.set.canvases.length > 1);
+  const activeIndex = () => (inSet() ? state.set.active : 0);
+  const activeEntry = () => (inSet() ? state.set.canvases[state.set.active] : null);
+  // "iPad (square)" → "iPad": the words a chip and a button use.
+  const shortLabel = (label) => label.replace(/\s*\(.*\)\s*$/, '') || label;
+  const firstShort = () => shortLabel(state.set.canvases[0].label);
+
+  // The first canvas's id and label, from its size, as wallrender's _wrap names it.
+  function firstCanvasEntry(canvas) {
+    const known = SET_CANVASES.canvases.find((c) => c.width === canvas.width && c.height === canvas.height);
+    return known ? { id: known.id, label: known.label, canvas: { ...canvas }, layers: {} }
+      : { id: 'canvas', label: `${canvas.width}×${canvas.height}`, canvas: { ...canvas }, layers: {} };
+  }
+
+  function canvasSize(k) {
+    const c = k ? state.set.canvases[k].canvas : state.template.canvas;
+    return c ? [c.width, c.height] : null;
+  }
+
+  // wallrender.sets._relayout: the same center (as fractions) and the same
+  // shape in pixels, scaled so the first canvas fits inside this one.
+  function relayout(layer, src, dst) {
+    const [w1, h1] = src;
+    const [w2, h2] = dst;
+    const scale = Math.min(w2 / w1, h2 / h1);
+    const b = layer.box;
+    const w = Math.min(round(b.w * w1 * scale / w2), 1);
+    const h = Math.min(round(b.h * h1 * scale / h2), 1);
+    const clamp = (start, length) => round(Math.min(Math.max(start, 0), 1 - length));
+    const out = { box: { x: clamp(b.x + b.w / 2 - w / 2, w), y: clamp(b.y + b.h / 2 - h / 2, h), w, h } };
+    ['size', 'min_size'].forEach((key) => {
+      if (key in layer) out[key] = Math.min(round5(layer[key] * h1 * scale / h2), MAX_TEXT_SIZE);
+    });
+    if ('min_size' in out && 'size' in out) out.min_size = Math.min(out.min_size, out.size);
+    return out;
+  }
+
+  // How much text sizes scale from the first canvas to canvas k.
+  function sizeFactor(k) {
+    const [w1, h1] = canvasSize(0);
+    const [w2, h2] = canvasSize(k);
+    return (h1 * Math.min(w2 / w1, h2 / h1)) / h2;
+  }
+
+  // A box on canvas k back on the first canvas: the inverse of relayout, so
+  // a layer added there stays linked and lands where it was placed.
+  function toFirstBox(box, k) {
+    const [w1, h1] = canvasSize(0);
+    const [w2, h2] = canvasSize(k);
+    const scale = Math.min(w2 / w1, h2 / h1);
+    const w = Math.min(round(box.w * w2 / (w1 * scale)), 1);
+    const h = Math.min(round(box.h * h2 / (h1 * scale)), 1);
+    return clampBox({ x: box.x + box.w / 2 - w / 2, y: box.y + box.h / 2 - h / 2, w, h });
+  }
+
+  // The plain template for canvas k (wallrender.sets._merged), from a base
+  // with the same layers as state.template (previewBase()).
+  function canvasTemplate(base, k) {
+    if (!inSet() || !k) return base;
+    const entry = state.set.canvases[k];
+    const t = clone(base);
+    const src = canvasSize(0);
+    t.canvas = { ...entry.canvas };
+    if (entry.background && !isMissing(entry.background.asset)) t.background = clone(entry.background);
+    t.layers.forEach((l) => Object.assign(l, relayout(l, src, canvasSize(k))));
+    Object.entries(entry.layers).forEach(([i, fields]) => {
+      if (t.layers[i]) Object.assign(t.layers[i], clone(fields));
+    });
+    return t;
+  }
+
+  const ownOn = (i, k = activeIndex()) => Boolean(k && state.set.canvases[k].layers[i]);
+
+  // Where layer i sits on the canvas being edited.
+  function boxAt(i) {
+    const k = activeIndex();
+    const layer = state.template.layers[i];
+    if (!k) return layer.box;
+    const own = state.set.canvases[k].layers[i];
+    if (own && own.box) return own.box;
+    return relayout(layer, canvasSize(0), canvasSize(k)).box;
+  }
+
+  // Moving a layer on the first canvas moves it everywhere it is linked;
+  // on another canvas it gives the layer a position of its own there.
+  function setBox(i, box) {
+    const k = activeIndex();
+    if (!k) {
+      state.template.layers[i].box = box;
+      return;
+    }
+    const entry = state.set.canvases[k];
+    entry.layers[i] = { ...(entry.layers[i] || {}), box };
+  }
+
+  // After the layer list changes order: map(old index) → new index, or -1.
+  function remapOwn(map) {
+    if (!state.set) return;
+    state.set.canvases.forEach((entry) => {
+      const out = {};
+      Object.entries(entry.layers).forEach(([i, fields]) => {
+        const n = map(Number(i));
+        if (n >= 0) out[n] = fields;
+      });
+      entry.layers = out;
+    });
+  }
+
+  const insertedAt = (at) => remapOwn((j) => (j >= at ? j + 1 : j));
+
+  // The set file for these layers (base: previewBase() or the export's).
+  function setFile(base, keep = null) {
+    const canvases = state.set.canvases.map((entry, k) => {
+      const out = { id: entry.id, label: entry.label, canvas: { ...(k ? entry.canvas : base.canvas) }, layers: {} };
+      if (k && entry.background) out.background = clone(entry.background);
+      if (k) {
+        Object.entries(entry.layers).forEach(([i, fields]) => {
+          const n = keep ? keep.indexOf(Number(i)) : Number(i);
+          if (n >= 0) out.layers[String(n)] = clone(fields);
+        });
+      }
+      return out;
+    });
+    return { kind: SET_KIND, set_version: 1, name: base.name || 'Untitled template', template: base, canvases };
+  }
+
+  // The set to download: image layers with no asset yet are left out, as
+  // exportable() leaves them out, and the boxes of the rest keep their layers.
+  function exportableSet() {
+    const keep = state.template.layers.map((l, i) => (l.type !== 'image' || l.asset ? i : -1)).filter((i) => i >= 0);
+    return setFile(exportable(), keep);
+  }
+
+  // A set as opened: anything the file places on its first canvas becomes
+  // the design itself, so the first canvas never has boxes of its own.
+  function loadedSet(tset) {
+    const t = clone(tset.template);
+    const [first, ...rest] = tset.canvases;
+    t.canvas = { ...first.canvas };
+    if (first.background) t.background = clone(first.background);
+    Object.entries(first.layers || {}).forEach(([i, fields]) => Object.assign(t.layers[i], clone(fields)));
+    if (tset.name && !t.name) t.name = tset.name;
+    const canvases = [{ id: first.id, label: first.label, canvas: { ...first.canvas }, layers: {} },
+      ...rest.map((c) => ({ ...clone(c), layers: clone(c.layers || {}) }))];
+    return { template: t, canvases };
+  }
+
+  function canAdd() {
+    if (!state.template.canvas) return 'Pick a canvas size first: a set lays each canvas out from it.';
+    if (state.set && state.set.canvases.length >= SET_CANVASES.max) return `A set holds at most ${SET_CANVASES.max} canvases.`;
+    return '';
+  }
+
+  function addCanvas(id) {
+    const why = canAdd();
+    if (why) {
+      sayStatus(`Not added: ${why}`);
+      return;
+    }
+    const c = SET_CANVASES.canvases.find((x) => x.id === id);
+    recordHistory();
+    if (!state.set) state.set = { canvases: [firstCanvasEntry(state.template.canvas)], active: 0 };
+    state.set.canvases.push({ id: c.id, label: c.label, canvas: { width: c.width, height: c.height }, layers: {} });
+    state.set.active = state.set.canvases.length - 1;
+    afterCanvasChange();
+    recordHistory();
+    $('#addCanvas').open = false;
+    sayStatus(`Added ${c.label}, laid out from ${state.set.canvases[0].label}. Every layer is linked: `
+      + `drag one here to give it a ${shortLabel(c.label)} position.`);
+    const pick = $(`#canvasPicks [data-canvas="${c.id}"]`);
+    if (pick) pick.focus();
+  }
+
+  function removeCanvas() {
+    const entry = activeEntry();
+    if (!entry || !state.set.active) return;
+    recordHistory();
+    state.set.canvases.splice(state.set.active, 1);
+    state.set.active = 0;
+    if (state.set.canvases.length < 2) state.set = null;
+    afterCanvasChange();
+    recordHistory();
+    sayStatus(`Removed ${entry.label}. Undo puts it back.`);
+    $('#addCanvas summary').focus();
+  }
+
+  function pickCanvas(k) {
+    if (!inSet() || k === state.set.active) return;
+    state.set.active = k;
+    saveDraft();
+    afterCanvasChange(false);
+  }
+
+  // Redraw everything a canvas switch or a set change touches.
+  function afterCanvasChange(edited = true) {
+    applyCanvasDevices();
+    drawSet();
+    drawLayers();
+    drawProperties();
+    if (edited) schedulePreview(); else queuePreview();
+  }
+
+  function relink(i) {
+    const k = activeIndex();
+    if (!ownOn(i, k)) return;
+    delete state.set.canvases[k].layers[i];
+    drawLayers();
+    drawProperties();
+    schedulePreview();
+    sayStatus(`Layer ${i + 1} is linked again: it follows the ${firstShort()} layout.`);
+    focusRow(i);
+  }
+
+  // The tabs, the Add canvas menu and the legend, in the Layers card.
+  function drawSet() {
+    const set = inSet();
+    const picks = $('#canvasPicks');
+    picks.hidden = !set;
+    $('#canvasBarLabel').hidden = !set;
+    $('#setLegend').hidden = !set;
+    $('#setHint').hidden = set;
+    if (set) {
+      picks.replaceChildren(...state.set.canvases.map((entry, k) => {
+        const b = el('button', 'tpl-canvas-pick');
+        b.type = 'button';
+        b.dataset.canvas = entry.id;
+        const on = k === state.set.active;
+        b.setAttribute('aria-pressed', String(on));
+        b.textContent = `${on ? '✎ ' : ''}${entry.label}`;
+        b.addEventListener('click', () => pickCanvas(k));
+        return b;
+      }));
+      const short = shortLabel(activeEntry().label);
+      $$('[data-set-short]').forEach((s) => { s.textContent = state.set.active ? short : shortLabel(state.set.canvases[1].label); });
+      $$('[data-set-first]').forEach((s) => { s.textContent = firstShort(); });
+    }
+    const removable = set && state.set.active > 0;
+    $('#removeCanvas').hidden = !removable;
+    if (removable) $('#removeCanvasText').textContent = `Remove ${activeEntry().label}`;
+    const taken = new Set(state.set ? state.set.canvases.map((c) => c.id) : []);
+    const size = state.template.canvas;
+    const offered = SET_CANVASES.canvases.filter((c) => !taken.has(c.id)
+      && !(size && c.width === size.width && c.height === size.height));
+    const why = canAdd();
+    $('#addCanvasMenu').replaceChildren(...(offered.length ? offered.map((c) => {
+      const b = el('button', '', `${c.label} (${c.width}×${c.height})`);
+      b.type = 'button';
+      b.disabled = Boolean(why);
+      if (why) b.title = why;
+      b.addEventListener('click', () => addCanvas(c.id));
+      return b;
+    }) : [el('p', 'tpl-hint', 'Every canvas EWOK offers is in this set.')]));
+    if (why && offered.length) $('#addCanvasMenu').append(el('p', 'tpl-hint', why));
+    // Each canvas keeps its size while it is in a set.
+    $('#canvasPreset').disabled = set;
+    $('#canvasWidth').disabled = set;
+    $('#canvasHeight').disabled = set;
+    $('#canvasSetNote').hidden = !set;
+    if (set) $('#canvasSetNote').textContent = `This template is a set of ${state.set.canvases.length} canvases: `
+      + `${state.set.canvases.map((c) => c.label).join(', ')}. Each keeps its size; remove the others to change this one.`;
+    drawFrames();
+    drawSetSummary();
+    drawExportLabels();
+  }
+
+  // The stage is the canvas being edited; the others sit beside it in set
+  // order, each a button that switches to it. The stage itself never moves
+  // in the page unless the order changes, so a box being dragged or focused
+  // keeps its pointer and focus while the other frames update.
+  function drawFrames() {
+    const frames = $('#frames');
+    const stageFrame = $('#stageFrame');
+    const set = inSet();
+    frames.classList.toggle('is-set', set);
+    $('#stageCaption').hidden = !set;
+    const others = set ? state.set.canvases.filter((_, k) => k !== state.set.active) : [];
+    $$('#frames .tpl-frame:not(#stageFrame)').forEach((f) => {
+      if (!others.some((e) => e.id === f.dataset.canvas)) f.remove();
+    });
+    if (!set) {
+      stageFrame.style.flexGrow = '';
+      return;
+    }
+    const ratio = (c) => (c ? c.width / c.height : 1);
+    const shown = state.setFrames || {};
+    const order = state.set.canvases.map((entry, k) => {
+      const c = k ? entry.canvas : state.template.canvas;
+      if (k === state.set.active) {
+        $('#stageCaption').textContent = `✎ Editing · ${entry.label}`;
+        stageFrame.style.flexGrow = String(ratio(c));
+        return stageFrame;
+      }
+      let fig = frames.querySelector(`.tpl-frame[data-canvas="${entry.id}"]`);
+      if (!fig) {
+        fig = el('figure', 'tpl-frame');
+        fig.dataset.canvas = entry.id;
+        const pick = el('button', 'tpl-frame-pick');
+        pick.type = 'button';
+        pick.append(el('img'));
+        pick.addEventListener('click', () => pickCanvas(state.set.canvases.findIndex((e) => e.id === entry.id)));
+        fig.append(el('figcaption', 'tpl-frame-cap'), pick);
+      }
+      fig.style.flexGrow = String(ratio(c));
+      fig.querySelector('figcaption').textContent = entry.label;
+      fig.querySelector('.tpl-frame-pick').setAttribute('aria-label', `Edit positions on ${entry.label}`);
+      const img = fig.querySelector('img');
+      const got = shown[entry.id];
+      img.classList.toggle('is-waiting', !(got && got.image));
+      if (got && got.image) {
+        if (img.getAttribute('src') !== got.image) img.src = got.image;
+        img.alt = `${entry.label}: ${got.description}`;
+        img.removeAttribute('width');
+        img.removeAttribute('height');
+      } else {
+        img.removeAttribute('src');
+        img.alt = `${entry.label}: rendering…`;
+        img.width = 120;
+        img.height = Math.round(120 / ratio(c));
+      }
+      return fig;
+    });
+    const now = Array.from(frames.children);
+    if (order.some((f, n) => now[n] !== f)) {
+      // Put the other frames around the stage without moving the stage.
+      const at = order.indexOf(stageFrame);
+      order.slice(0, at).forEach((f) => stageFrame.before(f));
+      order.slice(at + 1).forEach((f) => frames.append(f));
+    }
+  }
+
+  // Under the frames: what is shared, and what each other canvas places itself.
+  function drawSetSummary() {
+    $('#setFoot').hidden = !inSet();
+    if (!inSet()) return;
+    const n = state.template.layers.length;
+    const parts = state.set.canvases.slice(1).map((entry) => {
+      const own = Object.keys(entry.layers).length;
+      return `${entry.label}: ${own} own position${own === 1 ? '' : 's'}, ${n - own} linked`;
+    });
+    $('#setSummary').textContent = `✓ Words, colours and QR data shared by every canvas · ${parts.join(' · ')}`;
+  }
+
+  // The download buttons say what a set gives: one .zip, a template per canvas.
+  function drawExportLabels() {
+    const n = inSet() ? state.set.canvases.length : 0;
+    $('#downloadSetText').textContent = `Download set (.zip, ${n} templates)`;
+    $('#downloadBundleText').textContent = n ? `Download set for Brander's assets folder (.zip, ${n} templates)`
+      : "Download for Brander's assets folder (.zip)";
+    $('#downloadJsonText').textContent = n ? 'Set JSON only' : 'Template JSON only';
+  }
+
+  let setController = null;
+
+  // The canvases beside the stage, rendered by wallrender from the set
+  // itself (sets.expand), so they show what each device gets.
+  async function renderSetFrames() {
+    if (!inSet()) return;
+    if (setController) setController.abort();
+    setController = new AbortController();
+    const active = activeEntry().id;
+    try {
+      const resp = await fetch('/api/template/set-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ set: setFile(previewBase()), values: previewValues(), skip: [active] }),
+        signal: setController.signal,
+      });
+      const body = await readJson(resp);
+      if (!resp.ok) {
+        $('#setSummary').textContent = `✕ Not rendered: ${(body.problems || [body.error]).join('; ')}`;
+        return;
+      }
+      state.setFrames = Object.fromEntries(body.canvases.map((c) => [c.id, c]));
+      drawFrames();
+      drawSetSummary();
+    } catch (err) {
+      if (err.name !== 'AbortError') $('#setSummary').textContent = '✕ Not rendered: could not reach EWOK.';
+    }
+  }
+
+  function bindSet() {
+    const menu = $('#addCanvas');
+    menu.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && menu.open) {
+        menu.open = false;
+        menu.querySelector('summary').focus();
+      }
+    });
+    $('#removeCanvas').addEventListener('click', removeCanvas);
   }
 
   // ── Devices: safe-area guides and the device grid ──
@@ -1382,7 +1885,8 @@
   let devicesTouched = false;
 
   function applyCanvasDevices() {
-    const option = $('#canvasPreset').selectedOptions[0];
+    const size = inSet() ? canvasSize(activeIndex()) : null;
+    const option = size ? $(`#canvasPreset option[value="${size[0]}x${size[1]}"]`) : $('#canvasPreset').selectedOptions[0];
     if (devicesTouched || !option || !option.dataset.devices) return;
     const ids = option.dataset.devices.split(',');
     $$('.device-pick').forEach((c) => { c.checked = ids.includes(c.value); });
@@ -2556,10 +3060,15 @@
     const changed = body.layers.filter((l) => l.changed && state.template.layers[l.index]);
     const stuck = body.layers.filter((l) => !l.fits);
     const notes = [];
+    // Fitted on the canvas being edited: on another canvas of a set the
+    // shared size is in the first canvas's terms, so it is scaled back.
+    const k = activeIndex();
+    const own = (i) => (k ? state.set.canvases[k].layers[i] : null);
+    const back = (i, n) => (k && !(own(i) && 'size' in own(i)) ? round5(n / sizeFactor(k)) : n);
     changed.forEach((l) => {
-      const layer = state.template.layers[l.index];
-      layer.size = l.size;
-      if (l.min_size !== undefined) layer.min_size = l.min_size;
+      const layer = own(l.index) && 'size' in own(l.index) ? own(l.index) : state.template.layers[l.index];
+      layer.size = back(l.index, l.size);
+      if (l.min_size !== undefined) layer.min_size = back(l.index, l.min_size);
       notes.push(`Layer ${l.index + 1} size ${sizeText(l.from)} → ${sizeText(l.size)}`
         + (l.min_size !== undefined ? ', smallest size too' : ''));
     });
@@ -2958,8 +3467,12 @@
 
   // Put a loaded template into the form: name, canvas, background, layers.
   // roleLabels: the roles as typed, keyed by variant key (none for a new or opened template).
-  function loadTemplate(t, roleLabels = {}) {
+  // canvases: a set's canvases (the first one's layout is t's own), or null.
+  function loadTemplate(t, roleLabels = {}, canvases = null, active = 0) {
     state.template = t;
+    state.set = canvases && canvases.length > 1
+      ? { canvases, active: Math.min(Math.max(active, 0), canvases.length - 1) } : null;
+    state.setFrames = null;
     state.selected = t.layers.length ? 0 : -1;
     $('#tplName').value = t.name || '';
     const preset = $('#canvasPreset');
@@ -2977,6 +3490,7 @@
     if (isAsset) setAssetSelect($('#bgAsset'), t.background.asset);
     else $('#bgColor').value = (t.background.color || '#000000').slice(0, 7).toLowerCase();
     state.roleLabels = roleLabels;
+    drawSet();
     $('#personFields').checked = t.person_fields === true;
     drawSampleFields();
     $('#templateScreen').value = t.screen || '';
@@ -3011,14 +3525,15 @@
           body: JSON.stringify(state.lastRendered),
         });
         if (!resp.ok) throw new Error(String(resp.status));
-        saveBlob(await resp.blob(), `${slug(state.template.name)}-${slug(state.values.device_name || 'sample')}.png`);
+        const on = inSet() ? `-${activeEntry().id}` : '';
+        saveBlob(await resp.blob(), `${slug(state.template.name)}${on}-${slug(state.values.device_name || 'sample')}.png`);
       } catch (err) {
         sayStatus('Not downloaded: EWOK could not render the PNG. Try again after the next preview.');
       }
     });
     $('#newTemplate').addEventListener('click', () => {
       // An untouched new template has nothing to lose, so it needs no confirm.
-      const untouched = JSON.stringify(state.template) === JSON.stringify(newTemplate());
+      const untouched = !state.set && JSON.stringify(state.template) === JSON.stringify(newTemplate());
       if (!untouched
         && !confirm('Start a new template? The current design is not saved unless you downloaded it.')) return;
       loadTemplate(newTemplate());
@@ -3043,7 +3558,12 @@
         ioStatus('Not opened: could not reach EWOK.');
         return;
       }
-      loadTemplate(body.template);
+      if (body.set) {
+        const opened = loadedSet(body.set);
+        loadTemplate(opened.template, {}, opened.canvases, 0);
+      } else {
+        loadTemplate(body.template);
+      }
       const newIds = body.assets.filter((id) => !(body.replaced || []).includes(id));
       const added = newIds.length ? ` Added assets: ${newIds.join(', ')}.` : '';
       const replacedIds = body.replaced || [];
@@ -3051,7 +3571,9 @@
         ? ` Replaced library assets: ${replacedIds.join(', ')} (the old copies stay in the trash for a day).` : '';
       const kept = body.kept && body.kept.length ? ` Kept your library assets: ${body.kept.join(', ')}.` : '';
       const skipped = body.skipped && body.skipped.length ? ` Skipped: ${body.skipped.join('; ')}.` : '';
-      ioStatus(`Opened ${file.name}.${added}${replaced}${kept}${skipped}`, replacedIds.length ? {
+      const what = body.set ? ` A set of ${body.set.canvases.length} canvases: `
+        + `${body.set.canvases.map((c) => c.label).join(', ')}.` : '';
+      ioStatus(`Opened ${file.name}.${what}${added}${replaced}${kept}${skipped}`, replacedIds.length ? {
         text: 'Undo', label: `Put back the library's ${inWords(replacedIds)}`, run: () => undoReplace(replacedIds),
       } : null);
     });
@@ -3087,11 +3609,43 @@
         ioStatus(`Downloaded ${file}: ${done}`);
       }
     };
-    $('#downloadPackage').addEventListener('click', exportVia('/api/template/package', 'brander.json',
-      "upload it to JAWA's template store, which shows the same sha256."));
-    $('#downloadBundle').addEventListener('click', exportVia('/api/template/export', 'zip',
-      "copy its files into Brander's assets folder."));
+    const packageExport = exportVia('/api/template/package', 'brander.json',
+      "upload it to JAWA's template store, which shows the same sha256.");
+    const bundleExport = exportVia('/api/template/export', 'zip', "copy its files into Brander's assets folder.");
+    // A set is one download: a template per canvas, the set to open again, and the assets.
+    const setExport = async () => {
+      const tset = exportableSet();
+      const file = `${slug(tset.name)}-set.zip`;
+      try {
+        const resp = await fetch('/api/template/set-export', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ set: tset }),
+        });
+        if (!resp.ok) {
+          const body = await readJson(resp);
+          ioStatus(`Not exported: ${(body.problems || [body.error]).join('; ')}`);
+          return;
+        }
+        saveBlob(await resp.blob(), file);
+      } catch (err) {
+        ioStatus('Not exported: could not reach EWOK. Is it still running?');
+        return;
+      }
+      dirty = false;
+      ioStatus(`Downloaded ${file}: ${tset.canvases.length} templates (${tset.canvases.map((c) => c.label).join(', ')}). `
+        + "Copy its files into Brander's assets folder, and pick each template by device model. Open the .zip here to change the set.");
+    };
+    $('#downloadPackage').addEventListener('click', () => (inSet() ? setExport() : packageExport()));
+    $('#downloadBundle').addEventListener('click', () => (inSet() ? setExport() : bundleExport()));
+    $('#downloadSet').addEventListener('click', setExport);
     $('#downloadJson').addEventListener('click', () => {
+      if (inSet()) {
+        const tset = exportableSet();
+        saveBlob(new Blob([JSON.stringify(tset, null, 2) + '\n'], { type: 'application/json' }), `${slug(tset.name)}.set.json`);
+        dirty = false;
+        return;
+      }
       const t = exportable();
       saveBlob(new Blob([JSON.stringify(t, null, 2) + '\n'], { type: 'application/json' }), `${slug(t.name)}.json`);
       dirty = false;
@@ -3201,9 +3755,11 @@
   function drawPreflight() {
     const lines = preflightLines();
     const ready = lines.every((l) => l.state === 'ok');
-    $('#downloadPackageText').textContent = ready ? 'Ready: Download for JAWA' : "Download for JAWA's template store";
-    $('#downloadPackage').classList.toggle('is-ready', ready);
-    $('#downloadPackage i').className = `fas ${ready ? 'fa-circle-check' : 'fa-file-export'}`;
+    const set = inSet() ? state.set.canvases.length : 0;
+    $('#downloadPackageText').textContent = set ? `Download set (${set} templates)`
+      : ready ? 'Ready: Download for JAWA' : "Download for JAWA's template store";
+    $('#downloadPackage').classList.toggle('is-ready', ready && !set);
+    $('#downloadPackage i').className = `fas ${set ? 'fa-file-archive' : ready ? 'fa-circle-check' : 'fa-file-export'}`;
     const passed = lines.filter((l) => l.state === 'ok').length;
     $('#preflightVerdict').textContent = ready ? '✓ Ready to send to JAWA.'
       : `${passed} of ${lines.length} checks pass. The download still works.`;
@@ -3442,6 +3998,7 @@
     bindPersonFields();
     bindTemplateScreen();
     bindHistory();
+    bindSet();
     bindFleet();
     bindPreflight();
     bindDownloads();
@@ -3449,6 +4006,7 @@
     trackBarHeight();
     trackStageRoom();
     drawVariants();
+    drawSet();
     drawLayers();
     drawProperties();
     const draft = readDraft();
