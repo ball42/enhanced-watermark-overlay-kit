@@ -182,3 +182,18 @@ def test_typing_an_ipad_box_says_it_is_its_own_position(designer):
     page.fill("#propsSection [data-box='w']", "0.5")
     page.wait_for_function("document.querySelector('#boxLegend').textContent"
                            ".startsWith('Box on iPad (square), its own position')")
+
+
+def test_a_layer_with_only_an_ipad_size_copies_and_keeps_its_box_linked(designer):
+    page = designer
+    add_ipad(page)
+    page.click("#layerList > li:nth-child(1) .layer-select")
+    page.fill("#propSize", "0.04")
+    page.wait_for_function("(JSON.parse(localStorage.getItem('ewok-template-draft')).canvases[1].layers[0]"
+                           " || {}).size === 0.04")
+    # Its box still follows the iPhone: no ◆ on the stage, and the legend says so.
+    assert not page.inner_text('#overlay .tpl-boxframe[data-index="0"] .tpl-boxlabel').endswith("◆")
+    assert "(changing it unlinks it)" in page.inner_text("#boxLegend")
+    page.click('[aria-label="Copy layer 1"]')
+    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-template-draft')).template.layers.length === 3")
+    assert draft(page)["canvases"][1]["layers"] == {"0": {"size": 0.04}, "1": {"size": 0.04}}

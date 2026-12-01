@@ -611,7 +611,7 @@
       // A text placed on this canvas only gets its backdrop here only too.
       const k = activeIndex();
       let ownBox = null;
-      if (k && ownOn(i, k)) {
+      if (k && ownField(i, 'box', k)) {
         ownBox = body.panel.box;
         body.panel.box = panelAround(state.template.layers[i].box);
       } else if (k) {
@@ -1220,8 +1220,10 @@
     // Placed on this canvas only: the copy goes just below it here too.
     const k = activeIndex();
     if (ownOn(i, k)) {
-      const o = state.set.canvases[k].layers[i].box;
-      state.set.canvases[k].layers[i + 1] = { box: clampBox({ ...o, y: o.y + o.h + 0.02 }) };
+      const own = clone(state.set.canvases[k].layers[i]); // its own size comes too
+      const o = own.box;
+      if (o) own.box = clampBox({ ...o, y: o.y + o.h + 0.02 });
+      state.set.canvases[k].layers[i + 1] = own;
     }
     select(i + 1);
     schedulePreview();
@@ -1258,7 +1260,7 @@
           layer.box = panelAround(under.box);
           const at = state.selected;
           const k = activeIndex();
-          const own = ownOn(at, k) ? panelAround(boxAt(at)) : null; // behind it here, where it sits on this canvas
+          const own = ownField(at, 'box', k) ? panelAround(boxAt(at)) : null; // behind it here, where it sits on this canvas
           state.template.layers.splice(at, 0, layer);
           insertedAt(at);
           if (own) state.set.canvases[k].layers[at] = { box: own };
@@ -1461,8 +1463,9 @@
   function placeFrame(frame, layer, i) {
     const b = boxAt(i);
     const k = activeIndex();
-    const where = !k ? '' : ownOn(i, k) ? `, ${shortLabel(activeEntry().label)} position` : `, linked to ${firstShort()}`;
-    frame.classList.toggle('is-own', ownOn(i, k));
+    const placed = ownField(i, 'box', k);
+    const where = !k ? '' : placed ? `, ${shortLabel(activeEntry().label)} position` : `, linked to ${firstShort()}`;
+    frame.classList.toggle('is-own', placed);
     Object.assign(frame.style, {
       left: `${b.x * 100}%`, top: `${b.y * 100}%`, width: `${b.w * 100}%`, height: `${b.h * 100}%`,
     });
@@ -1470,7 +1473,7 @@
     frame.classList.toggle('tag-inside', b.y < 0.02); // no room for the tag above the box
     frame.classList.toggle('is-hidden', state.hidden.has(layer));
     frame.querySelector('.tpl-boxlabel').textContent = state.hidden.has(layer) ? `${i + 1} hidden`
-      : `${i + 1}${ownOn(i, k) ? ' ◆' : ''}`;
+      : `${i + 1}${placed ? ' ◆' : ''}`;
     frame.setAttribute('aria-label', `Layer ${i + 1} box (${layer.type}${state.hidden.has(layer) ? ', hidden' : ''}${where}): `
       + `x ${b.x}, y ${b.y}, width ${b.w}, height ${b.h}${i === state.selected ? ', editing' : ''}`);
   }
