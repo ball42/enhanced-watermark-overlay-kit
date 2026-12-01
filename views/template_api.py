@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import time
+import unicodedata
 import zipfile
 
 from flask import Blueprint, jsonify, request, send_file
@@ -471,9 +472,32 @@ def _asset_path(asset_id):
     return None
 
 
+# Letters that Unicode does not split into a base letter and a mark.
+_FOLD = str.maketrans({"ß": "ss", "æ": "ae", "œ": "oe", "ø": "o", "đ": "d", "ð": "d",
+                       "ł": "l", "þ": "th", "ı": "i"})
+
+
 def _id_from_filename(filename):
-    stem = os.path.splitext(os.path.basename(filename or ""))[0].lower()
-    return re.sub(r"[^a-z0-9_-]+", "-", stem).strip("-")[:64]
+    """The id an upload takes from its file name: accents fold to their base
+    letter (Ñandú.png is nandu), anything else outside a-z0-9_- becomes "-".
+    Empty when nothing usable is left; static/js/template.js mirrors this."""
+    stem = os.path.splitext(os.path.basename(filename or ""))[0].lower().translate(_FOLD)
+    stem = "".join(c for c in unicodedata.normalize("NFKD", stem) if not unicodedata.category(c).startswith("M"))
+    return re.sub(r"[^a-z0-9_-]+", "-", stem).strip("-")[:64].rstrip("-")
+
+
+def _next_generated_id():
+    """asset-1, asset-2, ...: the first not in the library or its trash, for
+    a file name with no usable letters (ロゴ.png). Skipping the trash keeps
+    Undo after a Delete from replacing a newer upload that took the id."""
+    taken = {asset_id for asset_id, _path in _library_files()}
+    for folder in (os.path.join(_folder(), TRASH), os.path.join(_folder(), TRASH, REPLACED)):
+        if os.path.isdir(folder):
+            taken.update(match["id"] for match in map(TRASHED_NAME.fullmatch, os.listdir(folder)) if match)
+    n = 1
+    while f"asset-{n}" in taken:
+        n += 1
+    return f"asset-{n}"
 
 
 def _trash():
@@ -585,7 +609,7 @@ def upload_asset():
     upload = request.files.get("file")
     if not upload:
         return jsonify({"error": "No file provided."}), 400
-    asset_id = request.form.get("id") or _id_from_filename(upload.filename)
+    asset_id = request.form.get("id") or _id_from_filename(upload.filename) or _next_generated_id()
     if not ASSET_ID.fullmatch(asset_id):
         return jsonify({"error": "Asset ids use lowercase letters, digits, - and _ "
                                  "(at most 64)."}), 400

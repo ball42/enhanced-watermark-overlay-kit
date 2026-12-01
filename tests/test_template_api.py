@@ -663,3 +663,46 @@ def test_every_package_the_export_lets_through_opens(client, app):
     opened = import_file(client, resp.data, "a-long-template-name-for-the-multipart-header.brander.json")
     assert opened.status_code == 200, opened.get_json()
     assert opened.get_json()["assets"] == ["photo"]
+
+
+# An upload's id comes from its file name, which the person never sees as a
+# field: accented letters fold to their base letter, and a name with no usable
+# letters gets the next free asset-N, so the "Asset ids use..." error is only
+# ever about an id the person typed.
+@pytest.mark.parametrize("name, expected", [
+    ("Ñandú.png", "nandu"),
+    ("Logo (1).png", "logo-1"),
+    ("Café Crème.png", "cafe-creme"),
+    ("Straße Ærø.png", "strasse-aero"),
+    ("ロゴ.png", "asset-1"),
+])
+def test_upload_id_from_any_file_name(client, name, expected):
+    resp = upload(client, name)
+    assert resp.status_code == 201, resp.get_json()
+    assert resp.get_json()["id"] == expected
+
+
+def test_names_with_no_usable_letters_get_the_next_free_generated_id(client):
+    assert upload(client, "ロゴ.png").get_json()["id"] == "asset-1"
+    assert upload(client, "標誌.png").get_json()["id"] == "asset-2"
+    assert upload(client, "🙂.png").get_json()["id"] == "asset-3"
+    # A deleted id stays taken while it can still be restored, so Undo never
+    # replaces a newer upload.
+    assert client.delete("/api/template/assets/asset-2").status_code == 204
+    assert upload(client, "логотип.png").get_json()["id"] == "asset-4"
+    assert client.post("/api/template/assets/asset-2/restore?from=deleted").status_code == 200
+    ids = [a["id"] for a in client.get("/api/template/assets").get_json()["assets"]]
+    assert sorted(ids) == ["asset-1", "asset-2", "asset-3", "asset-4"]
+
+
+def test_an_accented_name_does_not_replace_a_different_logo(client):
+    upload(client, "Ñandú.png")
+    assert upload(client, "and.png").get_json()["id"] == "and"
+    ids = [a["id"] for a in client.get("/api/template/assets").get_json()["assets"]]
+    assert sorted(ids) == ["and", "nandu"]
+
+
+def test_the_asset_id_error_is_only_for_a_typed_id(client):
+    resp = upload(client, "logo.png", asset_id="ロゴ")
+    assert resp.status_code == 400
+    assert resp.get_json()["error"].startswith("Asset ids use")
