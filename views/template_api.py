@@ -39,6 +39,12 @@ EXTENSIONS = ("png", "jpg", "jpeg")
 GONE = "That asset is no longer in the library."
 MAX_BUNDLE_ENTRIES = 60
 MAX_BUNDLE_BYTES = 64 * 1024 * 1024  # uncompressed, checked before reading
+# The largest .brander.json Download for JAWA writes. Open and JAWA's
+# template store each take one upload of at most 16 MB (MAX_CONTENT_LENGTH,
+# and JAWA's own), and a package's form upload adds its multipart headers, so
+# a package keeps 64 KB clear of the limit. Base64 makes an asset a third
+# bigger: a 12 MB photo does not fit.
+MAX_PACKAGE_BYTES = config.MAX_CONTENT_LENGTH - 64 * 1024
 # A deleted asset waits in <assets>/.trash for a day, so Delete can be undone
 # (and a template that still names it can get it back). An asset replaced by
 # an upload or an opened template waits in .trash/replaced the same way.
@@ -795,11 +801,28 @@ def export_package():
     package = {"kind": "brander-template", "format": 1, "name": name,
                "wallrender": wallrender.__version__, "requires_wallrender": required_version(template),
                "template": template, "assets": assets}
-    data = io.BytesIO((json.dumps(package, indent=1) + "\n").encode())
+    data = (json.dumps(package, indent=1) + "\n").encode()
+    if len(data) > MAX_PACKAGE_BYTES:
+        return jsonify({"problems": [_too_big(len(data), assets)]}), 413
+    data = io.BytesIO(data)
     response = send_file(data, mimetype="application/json", as_attachment=True,
                          download_name=f"{_slug(name)}.brander.json")
     response.headers["X-Template-SHA256"] = template_sha256(template)
     return response
+
+
+def _mb(size):
+    return f"{size / 2**20:.1f} MB"
+
+
+def _too_big(size, assets):
+    """Say which asset makes a package too big for Open and JAWA's store."""
+    limit = config.MAX_CONTENT_LENGTH // 2**20
+    largest = max(assets, key=lambda i: len(assets[i]))
+    raw = len(base64.b64decode(assets[largest]))
+    return (f"the package would be {_mb(size)}, and Open and JAWA's template store take at most "
+            f"{limit} MB. Its largest asset, {largest!r}, is {_mb(raw)} ({_mb(len(assets[largest]))} "
+            f"once packed). Save {largest!r} as a smaller JPEG and upload it again, or use Download .zip")
 
 
 def template_sha256(template):
