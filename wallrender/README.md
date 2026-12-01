@@ -129,6 +129,34 @@ iOS scales a wallpaper to fill the screen and centers it, so a template whose sh
 
 A square canvas with everything in its center 75% survives both iPad orientations. The covered areas are approximate, so check a new device or iOS release on hardware.
 
+## Template sets: one design on iPhone and iPad
+
+An iPhone and an iPad version of the same wallpaper share their words, colors and QR data; only the layout differs. A set file holds the design once and lists its canvases, so a wording change is made once (from 0.15.0).
+
+```bash
+wallrender set add kiosk.json ipad-square -o kiosk.set.json   # the iPhone template plus an iPad (square) canvas
+wallrender set preview kiosk.set.json sample-device.json -o sheet.png
+wallrender set export kiosk.set.json -o kiosk.zip
+```
+
+- `set add SOURCE CANVAS` adds `iphone`, `ipad-square` or `ipad-portrait` to a template or a set. The new canvas is laid out from the first one: each layer keeps its center (as fractions) and its shape in pixels, scaled so the first canvas fits inside the new one, and text keeps its size the same way. A square QR code stays square.
+- `set preview` renders every canvas to `OUT-<id>.png` and all of them side by side, at one height, to `OUT`. It prints each layer of every other canvas as `linked to <first canvas>` or `<canvas> position`, plus each canvas's warnings. `--strict` exits 3 when any canvas has warnings.
+- `set export` writes one `.zip`: a plain template per canvas (`<name>-<id>.json`, what Brander renders), the set file, the assets every canvas uses, and a README saying which file is for which device. Nothing is written when the set or an asset is unusable (exit 1).
+
+```json
+{
+  "kind": "wallrender-set", "set_version": 1, "name": "Kiosk",
+  "template": {"schema_version": 1, "canvas": {"width": 1290, "height": 2796}, "layers": ["..."]},
+  "canvases": [
+    {"id": "iphone", "label": "iPhone (portrait)", "canvas": {"width": 1290, "height": 2796}, "layers": {}},
+    {"id": "ipad-square", "label": "iPad (square)", "canvas": {"width": 2732, "height": 2732},
+     "layers": {"1": {"box": {"x": 0.78, "y": 0.78, "w": 0.18, "h": 0.18}}}}
+  ]
+}
+```
+
+`template` is an ordinary schema v1 template; everything in it is shared. A canvas may add its own `background` (art cut for that shape) and, under `layers`, its own `box`, `size` or `min_size` for a layer, keyed by the layer's index from 0. A layer a canvas does not list is **linked**: it is placed from where it sits on the first canvas, so moving it there moves it on every linked canvas. Above, the QR code (index 1) has an iPad position of its own; everything else follows the iPhone. In Python: `wallrender.sets.validate_set`, `expand` (one plain template per canvas), `add_canvas` and `own_positions`. At most 8 canvases.
+
 ## Limits (templates are untrusted input)
 
 | Limit | Value |
