@@ -1,6 +1,7 @@
 """`wallrender preview TEMPLATE VALUES -o OUT.png`: render a template with
 sample device values and print what a designer should fix.
 `wallrender devices`: list the device ids that --devices takes.
+`wallrender set add|preview|export`: one design on several canvases.
 
 Exit codes: 0 written; 1 the template, values or an asset is unusable
 (nothing written); 2 bad arguments; 3 written, but --strict and there
@@ -10,14 +11,20 @@ were warnings (device warnings included).
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
 import sys
+import tempfile
+import zipfile
+
+from PIL import Image, ImageDraw, ImageFont
 
 from .devices import MAX_DEVICE_IDS, device_profiles, fit_warnings
-from .render import render_with_lint
+from .render import _font_bytes, render_with_lint
 from .schema import ASSET_ID, TemplateError, variables_in
+from .sets import CANVASES, KIND, SetError, add_canvas, asset_ids, expand, own_positions
 
 STRESS_VALUE = "W" * 48  # wide glyphs: the worst case for one line
 
@@ -191,6 +198,164 @@ def preview(args: argparse.Namespace) -> int:
     return 3 if args.strict and problems else 0
 
 
+# --- Template sets ---------------------------------------------------------
+
+
+def _set_problems(problems) -> int:
+    for problem in problems:
+        print(f"error: {problem}", file=sys.stderr)
+    return 1
+
+
+def set_add(args: argparse.Namespace) -> int:
+    try:
+        source = _load_json(args.source)
+        tset = add_canvas(source, args.canvas)
+    except (OSError, ValueError) as err:
+        return _set_problems(err.problems if isinstance(err, TemplateError) else [f"{args.source}: {err}"])
+    with open(args.output, "w", encoding="utf-8") as handle:
+        json.dump(tset, handle, indent=2)
+        handle.write("\n")
+    added = tset["canvases"][-1]
+    size = added["canvas"]
+    print(f"added {added['label']} ({size['width']}x{size['height']}), laid out from "
+          f"{tset['canvases'][0]['label']}: {', '.join(c['label'] for c in tset['canvases'])}")
+    print(f"wrote {args.output}")
+    return 0
+
+
+def _load_set(path: str):
+    """(set, its canvases expanded), or an exit code after printing why not."""
+    try:
+        tset = _load_json(path)
+    except (OSError, ValueError) as err:
+        return None, _set_problems([f"{path}: {err}"])
+    if not (isinstance(tset, dict) and tset.get("kind") == KIND):
+        return None, _set_problems([f"{path}: not a template set (make one with `wallrender set add`)"])
+    try:
+        return (tset, expand(tset)), 0
+    except SetError as err:
+        return None, _set_problems(err.problems)
+
+
+SHEET_HEIGHT = 1200  # each canvas is drawn this tall on the side-by-side sheet
+SHEET_GAP = 64
+SHEET_LABEL = 96
+
+
+def _sheet(renders: list) -> Image.Image:
+    """The canvases side by side, each under its label, all the same height."""
+    scaled = [(label, image.resize((round(image.width * SHEET_HEIGHT / image.height), SHEET_HEIGHT),
+                                   Image.LANCZOS)) for label, image in renders]
+    width = sum(image.width for _, image in scaled) + SHEET_GAP * (len(scaled) + 1)
+    sheet = Image.new("RGB", (width, SHEET_HEIGHT + SHEET_LABEL + SHEET_GAP * 2), (229, 231, 235))
+    draw = ImageDraw.Draw(sheet)
+    font = ImageFont.truetype(io.BytesIO(_font_bytes()), 44)
+    x = SHEET_GAP
+    for label, image in scaled:
+        draw.text((x, SHEET_GAP), label, font=font, fill=(17, 24, 39))
+        sheet.paste(image, (x, SHEET_GAP + SHEET_LABEL))
+        x += image.width + SHEET_GAP
+    return sheet
+
+
+def set_preview(args: argparse.Namespace) -> int:
+    loaded, code = _load_set(args.set)
+    if not loaded:
+        return code
+    tset, canvases = loaded
+    try:
+        values = _load_json(args.values)
+    except (OSError, ValueError) as err:
+        return _set_problems([f"{args.values}: {err}"])
+    assets = folder_assets(args.assets or os.path.dirname(os.path.abspath(args.set)))
+    stem, ext = os.path.splitext(args.output)
+    renders, problems = [], 0
+    for canvas in canvases:
+        template, label = canvas["template"], canvas["label"]
+        try:
+            image, warnings = render_with_lint(template, values, assets)
+        except TemplateError as err:
+            return _set_problems([f"{label}: {_label(template, p)}" for p in err.problems])
+        path = f"{stem}-{canvas['id']}{ext}"
+        image.save(path)
+        renders.append((label, image))
+        for warning in warnings:
+            print(f"[{label}] warning: {_label(template, warning)}", file=sys.stderr)
+        problems += len(warnings)
+        print(f"wrote {path} ({label}, {image.width}x{image.height}, {len(warnings)} warnings)")
+    first = canvases[0]["label"]
+    for canvas in canvases[1:]:
+        own = own_positions(tset, canvas["id"])
+        for i in range(len(canvas["template"].get("layers", []))):
+            where = f"{canvas['label']} position" if i in own else f"linked to {first}"
+            print(f"{_label(canvas['template'], f'layer {i}')}: {where}")
+    _sheet(renders).save(args.output)
+    print(f"wrote {args.output} (side by side: {', '.join(label for label, _ in renders)})")
+    return 3 if args.strict and problems else 0
+
+
+SET_README = """This is a set of Brander wallpaper templates made in EWOK: one design,
+one template per screen shape. The words, colors and QR data are the same
+in each; only the layout differs.
+
+{files}
+
+1. Copy every file here into Brander's assets folder on the JAWA server
+   (the template's "Assets directory" setting).
+2. Point the template set file Brander picks by model at the template for
+   each device type above.
+
+{set_file} is the set itself. Brander does not need it: keep it to
+change the design (`wallrender set preview` and `wallrender set export`).
+"""
+
+
+def _asset_file(folder: str, asset_id: str):
+    root = os.path.realpath(folder)
+    for ext in ASSET_EXTENSIONS:
+        path = os.path.realpath(os.path.join(root, f"{asset_id}.{ext}"))
+        if path.startswith(root + os.sep) and os.path.isfile(path):
+            return path
+    return None
+
+
+def set_export(args: argparse.Namespace) -> int:
+    loaded, code = _load_set(args.set)
+    if not loaded:
+        return code
+    tset, canvases = loaded
+    folder = args.assets or os.path.dirname(os.path.abspath(args.set))
+    ids = list(dict.fromkeys(i for canvas in canvases for i in asset_ids(canvas["template"])))
+    files = {i: _asset_file(folder, i) for i in ids}
+    missing = [i for i, path in files.items() if not path]
+    if missing:
+        return _set_problems([f"asset {i!r} is not in {folder}" for i in missing])
+    slug = re.sub(r"[^a-z0-9]+", "-", str(tset.get("name") or "set").lower()).strip("-")[:64] or "set"
+    names = {canvas["id"]: f"{slug}-{canvas['id']}.json" for canvas in canvases}
+    for canvas in canvases:
+        print(f"{names[canvas['id']]}: {canvas['label']} ({canvas['template']['canvas']['width']}x"
+              f"{canvas['template']['canvas']['height']})")
+    listing = "\n".join(f"- {names[c['id']]}: {c['label']}" for c in canvases)
+    out_dir = os.path.dirname(os.path.abspath(args.output))
+    handle, partial = tempfile.mkstemp(dir=out_dir, suffix=".part")
+    os.close(handle)
+    try:
+        with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as bundle:
+            for canvas in canvases:
+                bundle.writestr(names[canvas["id"]], json.dumps(canvas["template"], indent=2) + "\n")
+            bundle.writestr(f"{slug}.set.json", json.dumps(tset, indent=2) + "\n")
+            for path in files.values():
+                bundle.write(path, os.path.basename(path))
+            bundle.writestr("README.txt", SET_README.format(files=listing, set_file=f"{slug}.set.json"))
+        os.replace(partial, args.output)
+    finally:
+        if os.path.exists(partial):
+            os.remove(partial)
+    print(f"wrote {args.output} ({len(canvases)} templates, {len(files)} assets)")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="wallrender", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -213,6 +378,26 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(run=preview)
     d = commands.add_parser("devices", help="list the device ids that --devices takes")
     d.set_defaults(run=devices)
+    s = commands.add_parser("set", help="one design on several canvases (iPhone and iPad)")
+    set_commands = s.add_subparsers(dest="set_command", required=True)
+    sa = set_commands.add_parser("add", help="add a canvas, laid out from the first one")
+    sa.add_argument("source", help="a template JSON, or a set made by `wallrender set add`")
+    sa.add_argument("canvas", choices=list(CANVASES), help="the canvas to add")
+    sa.add_argument("-o", "--output", required=True, help="set JSON to write")
+    sa.set_defaults(run=set_add)
+    sp = set_commands.add_parser("preview", help="render every canvas, and all of them side by side")
+    sp.add_argument("set", help="set JSON")
+    sp.add_argument("values", help="sample device values JSON")
+    sp.add_argument("-o", "--output", required=True,
+                    help="PNG of the canvases side by side; each canvas also goes to OUT-<id>.png")
+    sp.add_argument("--assets", help="folder of <id>.png/.jpg assets (default: the set's folder)")
+    sp.add_argument("--strict", action="store_true", help="exit 3 if any canvas has warnings")
+    sp.set_defaults(run=set_preview)
+    se = set_commands.add_parser("export", help="one .zip with a template per canvas, the set and its assets")
+    se.add_argument("set", help="set JSON")
+    se.add_argument("-o", "--output", required=True, help=".zip to write")
+    se.add_argument("--assets", help="folder of <id>.png/.jpg assets (default: the set's folder)")
+    se.set_defaults(run=set_export)
     args = parser.parse_args(argv)
     return args.run(args)
 

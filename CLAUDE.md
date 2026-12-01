@@ -59,8 +59,9 @@ wallrender/             # Renderer shared with JAWA (vendored, hash-pinned there
   wallrender/schema.py      # Validation of untrusted templates (caps, roles, person_fields, QR rule, screen)
   wallrender/render.py      # Rendering and lint (missing values, glyphs, overflow, WCAG contrast)
   wallrender/devices.py     # device_profiles.json, crop and safe-area fit
+  wallrender/sets.py         # Template sets: one design on several canvases (shared layers, linked or own positions), expanded to one plain template each
   wallrender/roles.py, variables.py
-  wallrender/cli.py         # `wallrender preview TEMPLATE VALUES -o OUT [--stress --devices IDS --strict]`, `wallrender devices`
+  wallrender/cli.py         # `wallrender preview TEMPLATE VALUES -o OUT [--stress --devices IDS --strict]`, `wallrender devices`, `wallrender set add|preview|export`
 tests/
   conftest.py           # Fixtures: isolated app with tmp_path dirs, test client, image helper
   test_*.py             # Photo API, template API, pages, foundation, isolation
