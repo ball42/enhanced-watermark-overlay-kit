@@ -29,7 +29,7 @@ Both modes preview through `wallrender/`, or Pillow for the photo editor. `wallr
 - **Asset library** — PNG and JPEG images that backgrounds and image layers use.
 - **Ready for JAWA?** — hovering Download for JAWA, or its ▾ button, shows a preflight: whether JAWA's wallrender renders it, how many of your devices fit, the sample render's warnings by kind, and whether the assets are there, each with the way to it. When all pass, the button reads "Ready: Download for JAWA".
 - **Export** — a `.brander.json` package for JAWA's template store, or a `.zip` bundle for Brander's assets folder. Both open again in EWOK. After a package download the top bar says its sha256, the one JAWA's store shows for the upload, and More › Downloads lists the last 20 with a thumbnail.
-- **iPhone and iPad from one design** — `wallrender set add` turns a downloaded template into a set and adds an iPad canvas laid out from the iPhone one. Words, colors and QR data are shared, so a change is made once; a layer moved on the iPad keeps an iPad position of its own while the rest stay linked. `wallrender set preview` shows the canvases side by side, and `wallrender set export` writes one `.zip` with a template per device type. The designer does not open sets yet; see wallrender's README.
+- **iPhone and iPad from one design** — under Layers, **Add canvas** turns the template into a set and lays out an iPad canvas from the iPhone one. Preview shows both canvases side by side, the one being edited outlined ("✎ Editing · iPad (square)"); click a frame or its tab to edit the other. Words, colors and QR data are shared, so a change is made once and both frames update. A box dragged on the iPad gets an iPad position of its own (its row says "◆ iPad position", with **Relink** to put it back on the iPhone layout); the rest stay "Linked". The draft keeps the set, and **Download set** gives one `.zip` with a template per device type and the set itself, which Open takes back. From the command line, `wallrender set add`, `set preview` and `set export` do the same; see wallrender's README.
 - **Renderer version** — a package records the wallrender it was made with (`wallrender`) and the lowest release that renders every feature it uses (`requires_wallrender`). The preview warns when a feature is newer than the release JAWA runs.
 - **Draft** — the template is kept in the browser, so a reload does not lose it.
 
@@ -143,7 +143,9 @@ Template designer:
 | `POST` | `/api/template/export` | Download a `.zip` bundle: the template JSON, its assets and a README |
 | `POST` | `/api/template/backdrop` | For a low-contrast text layer: the panel to put just behind it, at the lowest opacity a real render confirms reaches WCAG's ratio; changes nothing |
 | `POST` | `/api/template/package` | Download a `.brander.json` package for JAWA's template store; the `X-Template-SHA256` header is the sha256 JAWA's store shows for it (of the template dumped with indent 2 and a newline) |
-| `POST` | `/api/template/import` | Open a template `.json`, a `.zip` bundle or a `.brander.json` package |
+| `POST` | `/api/template/import` | Open a template `.json`, a `.zip` bundle, a `.brander.json` package, or a set (its `.zip` or `.set.json`) |
+| `POST` | `/api/template/set-preview` | Render each canvas of a set (except those in `skip`) with the sample values, reduced to about 1000 px, with each canvas's boxes and the layers placed there by hand |
+| `POST` | `/api/template/set-export` | Download a set as one `.zip`: a template per canvas, the `.set.json`, its assets and a README (the same files as `wallrender set export`) |
 
 ## Configuration
 

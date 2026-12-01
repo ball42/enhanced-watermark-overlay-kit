@@ -24,7 +24,8 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 import config
 import wallrender
 from wallrender import AssetCache, TemplateError, render_with_lint, required_version, validate
-from wallrender.cli import folder_assets, role_keys, stress_values
+from wallrender import sets as wsets
+from wallrender.cli import SET_README, folder_assets, role_keys, stress_values
 from wallrender.devices import fit_warnings
 from wallrender.render import (LARGE_TEXT, MIN_FONT_PX, READABLE_MIN, _box_px, _fit_font, _lint_warnings,
                                _over, _render, _rgba, _Session, worst_contrast)
@@ -753,6 +754,108 @@ def restore_asset(asset_id):
     return jsonify(_image_info(asset_id, path))
 
 
+# --- Template sets: one design on several canvases ------------------------
+
+# The canvases beside the one being edited are drawn smaller than the stage,
+# so they come back reduced to about this many pixels on their long side
+# (twice what the page shows): a 2732x2732 iPad render is a 7 MB PNG.
+SET_FRAME_PX = 1000
+
+
+def _set_body():
+    """(the set, its canvases expanded) or (None, an error response)."""
+    body = _json_body()
+    tset = body.get("set") if isinstance(body, dict) else None
+    problems = wsets.validate_set(tset)
+    if problems:
+        return None, (jsonify({"problems": problems}), 400)
+    return (tset, wsets.expand(tset)), None
+
+
+@template_bp.route("/set-preview", methods=["POST"])
+def set_preview():
+    """Render each canvas of a set with the sample values, for the frames
+    beside the stage. `skip` names canvases the page renders itself (the one
+    being edited). Each answer says which layers sit somewhere of their own
+    on that canvas, and the box every layer gets there."""
+    loaded, error = _set_body()
+    if error:
+        return error
+    tset, canvases = loaded
+    body = _json_body()
+    values, skip = body.get("values"), body.get("skip") or []
+    if not isinstance(values, dict) or not isinstance(skip, list):
+        return jsonify({"error": "Send JSON with a set, a values object and a skip list."}), 400
+    assets = folder_assets(_folder())
+    out = []
+    for canvas in canvases:
+        template = canvas["template"]
+        entry = {"id": canvas["id"], "label": canvas["label"],
+                 "own": wsets.own_positions(tset, canvas["id"]),
+                 "boxes": [layer["box"] for layer in template["layers"]]}
+        if canvas["id"] not in skip:
+            try:
+                image, missing, fits, hidden, qrs = _render(template, values, assets, fits=[], hidden=[],
+                                                            qrs=[], cache=ASSET_CACHE)
+            except TemplateError as err:
+                return jsonify({"problems": [f"{canvas['label']}: {p}" for p in err.problems]}), 422
+            warnings = _lint_warnings(template, values, assets, image, missing, fits, hidden, qrs)
+            small = image.reduce(max(1, math.ceil(max(image.size) / SET_FRAME_PX)))
+            entry.update({"image": _preview_data_url(small, template, values),
+                          "description": _describe(template, values, image.size, hidden),
+                          "warnings": warnings})
+        out.append(entry)
+    return jsonify({"canvases": out})
+
+
+@template_bp.route("/set-export", methods=["POST"])
+def export_set():
+    """The set as one .zip for Brander's assets folder: a template per
+    canvas, the set itself (to open again), every asset, and a README. The
+    same files as `wallrender set export`."""
+    loaded, error = _set_body()
+    if error:
+        return error
+    tset, canvases = loaded
+    ids = list(dict.fromkeys(i for canvas in canvases for i in asset_ids(canvas["template"])))
+    missing = [i for i in ids if not _asset_path(i)]
+    if missing:
+        return jsonify({"problems": [f"asset {i!r} is not in the library" for i in missing]}), 422
+    slug = _slug(tset.get("name") or tset["template"].get("name"))
+    names = {canvas["id"]: f"{slug}-{canvas['id']}.json" for canvas in canvases}
+    listing = "\n".join(f"- {names[c['id']]}: {c['label']}" for c in canvases)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for canvas in canvases:
+            bundle.writestr(names[canvas["id"]], json.dumps(canvas["template"], indent=2) + "\n")
+        bundle.writestr(f"{slug}.set.json", json.dumps(tset, indent=2) + "\n")
+        for asset_id in ids:
+            path = _asset_path(asset_id)
+            bundle.write(path, os.path.basename(path))
+        bundle.writestr("README.txt", SET_README.format(files=listing, set_file=f"{slug}.set.json"))
+    buffer.seek(0)
+    return send_file(buffer, mimetype="application/zip", as_attachment=True,
+                     download_name=f"{slug}-set.zip")
+
+
+def _set_asset_ids(tset):
+    """Every asset any canvas of a (valid) set draws."""
+    return list(dict.fromkeys(i for c in wsets.expand(tset) for i in asset_ids(c["template"])))
+
+
+def _load_set(raw):
+    """(set, []) when raw is a valid set file, (None, problems) when it is a
+    set with problems, (None, None) when it is not a set at all."""
+    try:
+        tset = json.loads(raw)
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return None, None
+    if not (isinstance(tset, dict) and tset.get("kind") == wsets.KIND):
+        return None, None
+    problems = wsets.validate_set(tset)
+    return (None, problems) if problems else (tset, [])
+
+
 # --- Export and import: the bundle Brander uses ---------------------------
 
 
@@ -887,6 +990,11 @@ def import_bundle():
             parsed = None
         if isinstance(parsed, dict) and parsed.get("kind") == "brander-template":
             return _import_package(parsed)
+        tset, problems = _load_set(data)
+        if problems:
+            return jsonify({"error": "That template set cannot be used.", "problems": problems}), 400
+        if tset:
+            return jsonify({"template": tset["template"], "set": tset, "assets": []})
         template, problems = _load_template(data)
         if problems:
             return jsonify({"error": "That template cannot be used.", "problems": problems}), 400
@@ -899,11 +1007,23 @@ def import_bundle():
             if len(entries) > MAX_BUNDLE_ENTRIES or sum(e.file_size for e in entries) > MAX_BUNDLE_BYTES:
                 return jsonify({"error": "That bundle is too large."}), 400
             jsons = [e for e in entries if e.filename.lower().endswith(".json")]
-            if len(jsons) != 1:
-                return jsonify({"error": "A bundle must hold exactly one template .json."}), 400
-            template, problems = _load_template(bundle.read(jsons[0]))
-            if problems:
-                return jsonify({"error": "That template cannot be used.", "problems": problems}), 400
+            # A set's .zip holds a template per canvas and the set itself:
+            # the set is what opens.
+            set_files = [e for e in jsons if e.filename.lower().endswith(".set.json")]
+            tset = None
+            if len(set_files) == 1:
+                tset, problems = _load_set(bundle.read(set_files[0]))
+                if problems:
+                    return jsonify({"error": "That template set cannot be used.", "problems": problems}), 400
+            if tset:
+                template = tset["template"]
+            elif len(jsons) != 1:
+                return jsonify({"error": "A bundle must hold exactly one template .json, "
+                                         "or one .set.json for a set."}), 400
+            else:
+                template, problems = _load_template(bundle.read(jsons[0]))
+                if problems:
+                    return jsonify({"error": "That template cannot be used.", "problems": problems}), 400
             images = {}
             for entry in entries:
                 # Only the file name counts: entry paths never reach the disk.
@@ -914,16 +1034,23 @@ def import_bundle():
             found = {stem: (name, bundle.read(entry)) for name, (stem, entry) in images.items()}
     except (zipfile.BadZipFile, OSError, EOFError):
         return jsonify({"error": "That bundle is damaged and cannot be read."}), 400
+    if tset:
+        response = _store_imported(template, found, used=_set_asset_ids(tset))
+        if isinstance(response, tuple):
+            return response  # the 409: nothing was written
+        body = response.get_json()
+        body["set"] = tset
+        return jsonify(body)
     return _store_imported(template, found)
 
 
-def _store_imported(template, found):
+def _store_imported(template, found, used=None):
     """Keep only the assets the template uses (so a bundle cannot quietly
     replace unrelated library assets). A different file under an id the
     library already has is a conflict: without replace=yes or replace=no
     the answer is a 409 naming them, and nothing is written. replace=no
     keeps the library's copies; replace=yes moves them to the trash."""
-    used = set(asset_ids(template))
+    used = set(asset_ids(template) if used is None else used)
     choice = request.form.get("replace")
     usable, skipped = {}, []
     for asset_id, (name, data) in found.items():

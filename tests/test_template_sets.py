@@ -1,0 +1,187 @@
+"""Template sets in the designer's API: the frames beside the stage, one
+.zip for the whole set, and opening that .zip (or the set file) again."""
+
+import base64
+import io
+import json
+import zipfile
+
+from PIL import Image
+
+from wallrender import sets as wsets
+from tests.conftest import make_test_image
+
+TEMPLATE = {
+    "schema_version": 1,
+    "name": "Kiosk",
+    "canvas": {"width": 1290, "height": 2796},
+    "background": {"color": "#0B2545"},
+    "layers": [
+        {"type": "image", "asset": "logo", "box": {"x": 0.4, "y": 0.12, "w": 0.2, "h": 0.09}},
+        {"type": "text", "text": "{{device_name}}", "box": {"x": 0.08, "y": 0.54, "w": 0.84, "h": 0.05},
+         "size": 0.028, "color": "#FFFFFF"},
+        {"type": "qr", "data": "jamf-device:{{jss_id}}", "box": {"x": 0.35, "y": 0.68, "w": 0.3, "h": 0.14}},
+    ],
+}
+VALUES = {"device_name": "Front Desk iPhone", "jss_id": 42}
+
+
+def kiosk_set(qr_on_ipad=None):
+    tset = wsets.add_canvas(json.loads(json.dumps(TEMPLATE)), "ipad-square")
+    if qr_on_ipad:
+        tset["canvases"][1]["layers"]["2"] = {"box": qr_on_ipad}
+    return tset
+
+
+def upload_logo(client):
+    data = make_test_image(40, 20).getvalue()
+    resp = client.post("/api/template/assets", data={"file": (io.BytesIO(data), "logo.png")},
+                       content_type="multipart/form-data")
+    assert resp.status_code == 201, resp.get_json()
+
+
+def import_file(client, data, name, **form):
+    return client.post("/api/template/import", data={"file": (io.BytesIO(data), name), **form},
+                       content_type="multipart/form-data")
+
+
+# --- the frames beside the stage ---------------------------------------------
+
+
+def test_set_preview_renders_every_canvas_small(client):
+    upload_logo(client)
+    resp = client.post("/api/template/set-preview", json={"set": kiosk_set(), "values": VALUES})
+    assert resp.status_code == 200, resp.get_json()
+    canvases = resp.get_json()["canvases"]
+    assert [c["id"] for c in canvases] == ["iphone", "ipad-square"]
+    for c, full in zip(canvases, [(1290, 2796), (2732, 2732)]):
+        with Image.open(io.BytesIO(base64.b64decode(c["image"].split(",", 1)[1]))) as img:
+            assert max(img.size) <= 1000  # not the 7 MB full-size render
+            assert abs(img.width / img.height - full[0] / full[1]) < 0.01
+        assert c["description"].startswith(f"{full[0]}×{full[1]} wallpaper")
+        assert "Front Desk iPhone" in c["description"]
+
+
+def test_set_preview_names_own_positions_and_every_box(client):
+    upload_logo(client)
+    own = {"x": 0.78, "y": 0.76, "w": 0.17, "h": 0.17}
+    resp = client.post("/api/template/set-preview", json={"set": kiosk_set(own), "values": VALUES})
+    ipad = resp.get_json()["canvases"][1]
+    assert ipad["own"] == [2]
+    expanded = wsets.expand(kiosk_set(own))[1]["template"]
+    assert ipad["boxes"] == [layer["box"] for layer in expanded["layers"]]
+    assert ipad["boxes"][2] == own
+
+
+def test_set_preview_skips_the_canvas_the_page_renders(client):
+    upload_logo(client)
+    resp = client.post("/api/template/set-preview",
+                       json={"set": kiosk_set(), "values": VALUES, "skip": ["iphone"]})
+    iphone, ipad = resp.get_json()["canvases"]
+    assert "image" not in iphone and iphone["boxes"]  # boxes still come back
+    assert ipad["image"]
+
+
+def test_set_preview_refuses_a_broken_set(client):
+    tset = kiosk_set()
+    tset["canvases"][1]["layers"]["9"] = {"box": {"x": 0, "y": 0, "w": 0.1, "h": 0.1}}
+    resp = client.post("/api/template/set-preview", json={"set": tset, "values": VALUES})
+    assert resp.status_code == 400
+    assert any("layer 10 does not exist" in p for p in resp.get_json()["problems"])
+    assert client.post("/api/template/set-preview", json={"set": TEMPLATE, "values": {}}).status_code == 400
+
+
+# --- one download for the set ------------------------------------------------
+
+
+def test_set_export_is_one_zip_with_a_template_per_canvas(client):
+    upload_logo(client)
+    tset = kiosk_set({"x": 0.78, "y": 0.76, "w": 0.17, "h": 0.17})
+    resp = client.post("/api/template/set-export", json={"set": tset})
+    assert resp.status_code == 200, resp.get_json()
+    assert "kiosk-set.zip" in resp.headers["Content-Disposition"]
+    with zipfile.ZipFile(io.BytesIO(resp.data)) as z:
+        assert sorted(z.namelist()) == ["README.txt", "kiosk-ipad-square.json", "kiosk-iphone.json",
+                                        "kiosk.set.json", "logo.png"]
+        expanded = {c["id"]: c["template"] for c in wsets.expand(tset)}
+        assert json.loads(z.read("kiosk-iphone.json")) == expanded["iphone"]
+        assert json.loads(z.read("kiosk-ipad-square.json")) == expanded["ipad-square"]
+        assert json.loads(z.read("kiosk.set.json")) == tset
+        readme = z.read("README.txt").decode()
+        assert "kiosk-ipad-square.json: iPad (square)" in readme
+
+
+def test_set_export_of_a_missing_asset_is_422(client):
+    resp = client.post("/api/template/set-export", json={"set": kiosk_set()})
+    assert resp.status_code == 422
+    assert "logo" in json.dumps(resp.get_json())
+
+
+# --- opening a set again -----------------------------------------------------
+
+
+def test_a_set_zip_opens_again_as_the_set(client):
+    upload_logo(client)
+    tset = kiosk_set({"x": 0.78, "y": 0.76, "w": 0.17, "h": 0.17})
+    bundle = client.post("/api/template/set-export", json={"set": tset}).data
+    client.delete("/api/template/assets/logo")
+    resp = import_file(client, bundle, "kiosk-set.zip")
+    assert resp.status_code == 200, resp.get_json()
+    body = resp.get_json()
+    assert body["set"] == tset
+    assert body["template"] == tset["template"]
+    assert body["assets"] == ["logo"]
+    assert client.get("/api/template/assets/logo").status_code == 200
+
+
+def test_a_set_zip_takes_a_background_only_one_canvas_uses(client):
+    upload_logo(client)
+    data = make_test_image(60, 60).getvalue()
+    client.post("/api/template/assets", data={"file": (io.BytesIO(data), "square-bg.png")},
+                content_type="multipart/form-data")
+    tset = kiosk_set()
+    tset["canvases"][1]["background"] = {"asset": "square-bg"}
+    bundle = client.post("/api/template/set-export", json={"set": tset}).data
+    for asset in ("logo", "square-bg"):
+        client.delete(f"/api/template/assets/{asset}")
+    body = import_file(client, bundle, "kiosk-set.zip").get_json()
+    assert sorted(body["assets"]) == ["logo", "square-bg"]
+
+
+def test_a_bare_set_file_opens_as_the_set(client):
+    tset = kiosk_set()
+    resp = import_file(client, json.dumps(tset).encode(), "kiosk.set.json")
+    assert resp.status_code == 200
+    assert resp.get_json()["set"] == tset
+
+
+def test_a_broken_set_file_says_why(client):
+    tset = kiosk_set()
+    tset["canvases"][1]["layers"]["0"] = {"text": "not a layout field"}
+    resp = import_file(client, json.dumps(tset).encode(), "kiosk.set.json")
+    assert resp.status_code == 400
+    body = resp.get_json()
+    assert body["error"] == "That template set cannot be used."
+    assert any("may only change" in p for p in body["problems"])
+
+
+def test_a_set_zip_asks_before_replacing_a_library_asset(client):
+    upload_logo(client)
+    bundle = client.post("/api/template/set-export", json={"set": kiosk_set()}).data
+    client.delete("/api/template/assets/logo")
+    other = make_test_image(40, 20, color=(0, 0, 255)).getvalue()
+    client.post("/api/template/assets", data={"file": (io.BytesIO(other), "logo.png")},
+                content_type="multipart/form-data")
+    resp = import_file(client, bundle, "kiosk-set.zip")
+    assert resp.status_code == 409
+    assert resp.get_json()["conflicts"] == ["logo"]
+    kept = import_file(client, bundle, "kiosk-set.zip", replace="no").get_json()
+    assert kept["kept"] == ["logo"] and kept["set"]["canvases"][1]["id"] == "ipad-square"
+
+
+def test_the_page_offers_the_set_canvases(client):
+    html = client.get("/template").get_data(as_text=True)
+    start = html.index('id="setCanvases">') + len('id="setCanvases">')
+    offered = json.loads(html[start:html.index("</script>", start)])
+    assert [c["id"] for c in offered["canvases"]] == list(wsets.CANVASES)
+    assert offered["max"] == wsets.MAX_CANVASES
