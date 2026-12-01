@@ -156,3 +156,43 @@ def test_on_a_phone_the_bar_with_the_warning_scrolls_away(page):
     page.click('[aria-label="Remove logo from the template"]')
     page.wait_for_selector("#missingAssets", state="hidden")
     assert page.eval_on_selector(".tpl-actionbar", position) == "sticky"
+
+
+def test_a_missing_ipad_background_is_named_and_remove_keeps_the_set(page):
+    """In a set, the iPad's own background is a use like any other: named
+    when missing, the frame falls back to the iPhone's, and Remove takes it
+    out without losing the set or the iPad positions."""
+    template = uses_t_and_logo()
+    template["background"] = {"color": "#0B2545"}
+    template["layers"] = template["layers"][:3]  # name, QR, image "t"
+    draft = {"template": template, "roleLabels": {}, "active": 0, "canvases": [
+        {"id": "iphone", "label": "iPhone (portrait)", "canvas": {"width": 1290, "height": 2796}, "layers": {}},
+        {"id": "ipad-square", "label": "iPad (square)", "canvas": {"width": 2732, "height": 2732},
+         "background": {"asset": "logo"},
+         "layers": {"1": {"box": {"x": 0.7, "y": 0.7, "w": 0.2, "h": 0.2}}}},
+    ]}
+    for asset_id in ("t", "logo"):
+        resp = page.request.post("/api/template/assets", multipart={
+            "id": asset_id, "file": {"name": f"{asset_id}.png", "mimeType": "image/png", "buffer": png()}})
+        assert resp.ok
+    for name in os.listdir(config.TEMPLATE_ASSETS_FOLDER):
+        os.remove(os.path.join(config.TEMPLATE_ASSETS_FOLDER, name))
+    page.add_init_script(
+        "if (!sessionStorage.getItem('seeded')) {"
+        f" localStorage.setItem('ewok-template-draft', {json.dumps(json.dumps(draft))});"
+        " sessionStorage.setItem('seeded', '1'); }")
+    page.goto("/template")
+    page.wait_for_selector("#missingAssets:not([hidden])")
+    rendered(page)
+    assert "the iPad (square) background" in page.inner_text("#missingAssets")
+    page.wait_for_selector("#frames .tpl-frame[data-canvas='ipad-square'] img:not(.is-waiting)")
+
+    page.click('[aria-label="Remove t from the template"]')
+    page.click('[aria-label="Remove logo from the template"]')
+    page.wait_for_selector("#missingAssets", state="hidden")
+    saved = page.evaluate("JSON.parse(localStorage.getItem('ewok-template-draft'))")
+    assert len(saved["canvases"]) == 2
+    assert "background" not in saved["canvases"][1]
+    # The image layer (index 2) went; the QR's iPad position stayed with the QR.
+    assert [layer["type"] for layer in saved["template"]["layers"]] == ["text", "qr"]
+    assert saved["canvases"][1]["layers"] == {"1": {"box": {"x": 0.7, "y": 0.7, "w": 0.2, "h": 0.2}}}

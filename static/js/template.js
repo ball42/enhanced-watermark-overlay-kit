@@ -680,21 +680,55 @@
         const kind = $('input[name="bgKind"]:checked').value;
         $('#bgColorRow').hidden = kind !== 'color';
         $('#bgAssetRow').hidden = kind !== 'asset';
-        state.template.background = kind === 'color'
+        setEditedBackground(kind === 'same' ? null : kind === 'color'
           ? { color: $('#bgColor').value.toUpperCase() }
-          : { asset: $('#bgAsset').value };
+          : { asset: $('#bgAsset').value });
         if (kind === 'asset' && !$('#bgAsset').value) return;
         schedulePreview();
       });
     });
     $('#bgColor').addEventListener('input', (e) => {
-      state.template.background = { color: e.target.value.toUpperCase() };
+      setEditedBackground({ color: e.target.value.toUpperCase() });
       schedulePreview();
     });
     $('#bgAsset').addEventListener('change', (e) => {
-      state.template.background = { asset: e.target.value };
+      setEditedBackground({ asset: e.target.value });
       schedulePreview();
     });
+  }
+
+  // The background the Canvas section edits: the first canvas's (the
+  // template's own), or on another canvas of a set that canvas's own, where
+  // none means "the same as the first canvas".
+  function editedBackground() {
+    const k = activeIndex();
+    return k ? state.set.canvases[k].background || null : state.template.background;
+  }
+
+  function setEditedBackground(bg) {
+    const k = activeIndex();
+    if (!k) {
+      state.template.background = bg;
+      return;
+    }
+    const entry = state.set.canvases[k];
+    if (bg) entry.background = bg; else delete entry.background;
+  }
+
+  // The Background fieldset for the canvas being edited.
+  function drawBackground() {
+    const k = activeIndex();
+    $('#bgLegend').textContent = k ? `Background on ${activeEntry().label}` : 'Background';
+    $('#bgSameLabel').hidden = !k;
+    const bg = editedBackground();
+    const kind = !bg ? 'same' : 'asset' in bg ? 'asset' : 'color';
+    $(`input[name="bgKind"][value="${kind}"]`).checked = true;
+    $('#bgColorRow').hidden = kind !== 'color';
+    $('#bgAssetRow').hidden = kind !== 'asset';
+    // "Same as iPhone" starts Color and Image from the first canvas's.
+    const shown = bg || state.template.background || {};
+    setAssetSelect($('#bgAsset'), shown.asset || '');
+    $('#bgColor').value = (shown.color || '#000000').slice(0, 7).toLowerCase();
   }
 
   // ── Assets ─────────────────────────────────────────
@@ -723,6 +757,7 @@
       ...t.layers.map((l) => l.type === 'image' && l.asset),
       ...Object.values(roles.variants || {}).map((v) => v.background && v.background.asset),
       ...['empty', 'default'].map((k) => ((roles[k] || {}).background || {}).asset),
+      ...(state.set ? state.set.canvases.map((c) => (c.background || {}).asset) : []),
     ];
     return [...new Set(ids.filter((id) => typeof id === 'string' && id))];
   }
@@ -808,7 +843,16 @@
   function removeAssetFromTemplate(id) {
     const uses = assetUses(id);
     const t = state.template;
-    t.layers = t.layers.filter((l) => !(l.type === 'image' && l.asset === id));
+    const gone = (l) => l.type === 'image' && l.asset === id;
+    let n = 0;
+    const map = t.layers.map((l) => (gone(l) ? -1 : n++));
+    t.layers = t.layers.filter((l) => !gone(l));
+    remapOwn((j) => map[j]); // a set's own positions follow their layers
+    if (state.set) {
+      state.set.canvases.forEach((c) => {
+        if (c.background && c.background.asset === id) delete c.background; // back to the first canvas's
+      });
+    }
     if (t.background && t.background.asset === id) {
       t.background = { color: t.background.color || '#0B2545' };
       if (!t.canvas) t.canvas = { width: 1290, height: 2796 }; // a color background needs a size
@@ -817,7 +861,7 @@
     [...Object.values(roles.variants || {}), roles.empty, roles.default].forEach((v) => {
       if (v && v.background && v.background.asset === id) delete v.background;
     });
-    loadTemplate(t, state.roleLabels);
+    loadTemplate(t, state.roleLabels, state.set ? state.set.canvases : null, state.set ? state.set.active : 0);
     ioStatus(`Removed ${id} from the template (${inWords(uses)}). Undo puts it back.`);
   }
 
@@ -845,7 +889,7 @@
     });
     // The template's own background is drawn from the template, not the
     // select, so a missing id survives a library reload.
-    const bg = state.template.background || {};
+    const bg = editedBackground() || {};
     setAssetSelect($('#bgAsset'), bg.asset || $('#bgAsset').value);
     drawLayers();
     drawProperties();
@@ -870,6 +914,11 @@
       const bg = (roles[k] || {}).background;
       if (bg && bg.asset === id) uses.push(`the background for "${card}"`);
     });
+    if (state.set) {
+      state.set.canvases.forEach((c) => {
+        if (c.background && c.background.asset === id) uses.push(`the ${c.label} background`);
+      });
+    }
     return uses;
   }
 
@@ -1597,13 +1646,18 @@
     const t = clone(base);
     const src = canvasSize(0);
     t.canvas = { ...entry.canvas };
-    if (entry.background && !isMissing(entry.background.asset)) t.background = clone(entry.background);
+    if (usableBackground(entry.background)) t.background = clone(entry.background);
     t.layers.forEach((l) => Object.assign(l, relayout(l, src, canvasSize(k))));
     Object.entries(entry.layers).forEach(([i, fields]) => {
       if (t.layers[i]) Object.assign(t.layers[i], clone(fields));
     });
     return t;
   }
+
+  // A canvas's own background that can be drawn: a color, or an image
+  // that is picked and in the library. Anything else falls back to the first
+  // canvas's, as wallrender draws a canvas with no background of its own.
+  const usableBackground = (bg) => Boolean(bg && (bg.color || (bg.asset && !isMissing(bg.asset))));
 
   const ownOn = (i, k = activeIndex()) => Boolean(k && state.set.canvases[k].layers[i]);
 
@@ -1648,7 +1702,7 @@
   function setFile(base, keep = null) {
     const canvases = state.set.canvases.map((entry, k) => {
       const out = { id: entry.id, label: entry.label, canvas: { ...(k ? entry.canvas : base.canvas) }, layers: {} };
-      if (k && entry.background) out.background = clone(entry.background);
+      if (k && entry.background && (entry.background.color || entry.background.asset)) out.background = clone(entry.background);
       if (k) {
         Object.entries(entry.layers).forEach(([i, fields]) => {
           const n = keep ? keep.indexOf(Number(i)) : Number(i);
@@ -1731,6 +1785,7 @@
   function afterCanvasChange(edited = true) {
     applyCanvasDevices();
     drawSet();
+    drawBackground();
     drawLayers();
     drawProperties();
     if (edited) schedulePreview(); else queuePreview();
@@ -1887,6 +1942,16 @@
 
   let setController = null;
 
+  // The set the frames render: like previewBase(), a canvas background
+  // missing from the library is left out (that canvas shows the first's).
+  function previewSet() {
+    const tset = setFile(previewBase());
+    tset.canvases.forEach((c) => {
+      if (c.background && !usableBackground(c.background)) delete c.background;
+    });
+    return tset;
+  }
+
   // The canvases beside the stage, rendered by wallrender from the set
   // itself (sets.expand), so they show what each device gets.
   async function renderSetFrames() {
@@ -1898,7 +1963,7 @@
       const resp = await fetch('/api/template/set-preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ set: setFile(previewBase()), values: previewValues(), skip: [active] }),
+        body: JSON.stringify({ set: previewSet(), values: previewValues(), skip: [active] }),
         signal: setController.signal,
       });
       const body = await readJson(resp);
@@ -3537,12 +3602,7 @@
     $('#canvasWidth').value = t.canvas ? t.canvas.width : '';
     $('#canvasHeight').value = t.canvas ? t.canvas.height : '';
     applyCanvasDevices();
-    const isAsset = Boolean(t.background && t.background.asset);
-    $(`input[name="bgKind"][value="${isAsset ? 'asset' : 'color'}"]`).checked = true;
-    $('#bgColorRow').hidden = isAsset;
-    $('#bgAssetRow').hidden = !isAsset;
-    if (isAsset) setAssetSelect($('#bgAsset'), t.background.asset);
-    else $('#bgColor').value = (t.background.color || '#000000').slice(0, 7).toLowerCase();
+    drawBackground();
     state.roleLabels = roleLabels;
     drawSet();
     $('#personFields').checked = t.person_fields === true;
