@@ -152,6 +152,13 @@ def test_the_ipad_size_field_shows_and_sets_an_ipad_size_that_relink_takes_back(
     assert saved["template"]["layers"][0]["size"] == 0.028  # the iPhone keeps its size
     row = page.locator("#layerList > li:nth-child(1)")
     row.locator(".tpl-link-chip:has-text('◆ iPad size')").wait_for()
+    assert "now has its own iPad size" in page.inner_text("#previewStatus")
+    # A smallest size above the iPad size is held at it, so the iPad stays valid.
+    page.fill("#propMinSize", "0.05")
+    page.wait_for_function("(JSON.parse(localStorage.getItem('ewok-template-draft')).canvases[1].layers[0]"
+                           " || {}).min_size === 0.04")
+    page.wait_for_function("document.querySelector('#previewStatus').textContent.startsWith('Rendered 2732×2732')")
+    assert "1 own size" in page.inner_text("#setSummary")
 
     # On the iPhone the field is the iPhone's size again.
     pick(page, "iphone", "1290×2796")
@@ -165,3 +172,13 @@ def test_the_ipad_size_field_shows_and_sets_an_ipad_size_that_relink_takes_back(
     row.locator(".tpl-link-chip:has-text('Linked')").wait_for()
     assert "0" not in draft(page)["canvases"][1]["layers"]
     assert float(page.input_value("#propSize")) == pytest.approx(shown)
+
+
+def test_typing_an_ipad_box_says_it_is_its_own_position(designer):
+    page = designer
+    add_ipad(page)
+    page.click("#layerList > li:nth-child(1) .layer-select")
+    assert page.inner_text("#boxLegend").startswith("Box on iPad (square) (changing it unlinks it)")
+    page.fill("#propsSection [data-box='w']", "0.5")
+    page.wait_for_function("document.querySelector('#boxLegend').textContent"
+                           ".startsWith('Box on iPad (square), its own position')")

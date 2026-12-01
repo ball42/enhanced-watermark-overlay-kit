@@ -1113,7 +1113,8 @@
     }
     const own = ownOn(i, k);
     const short = shortLabel(activeEntry().label);
-    const wanted = own ? `own:${short}` : `linked:${firstShort()}`;
+    const what = own ? ownWhat(i, k) : '';
+    const wanted = own ? `own:${short}:${what}` : `linked:${firstShort()}`;
     if (span.dataset.shows === wanted) return; // keep a focused Relink in place
     span.dataset.shows = wanted;
     if (!own) {
@@ -1123,8 +1124,8 @@
       span.replaceChildren(chip);
       return;
     }
-    const chip = el('span', 'rb-badge rb-badge--warn tpl-link-chip', `◆ ${short} position`);
-    chip.title = `Placed on the ${short} only`;
+    const chip = el('span', 'rb-badge rb-badge--warn tpl-link-chip', `◆ ${short} ${what}`);
+    chip.title = what === 'size' ? `Sized on the ${short} only` : `Placed on the ${short} only`;
     const again = iconButton('Relink', `Relink layer ${i + 1} to the ${firstShort()} layout`, false, () => relink(i));
     again.classList.add('layer-relink');
     span.replaceChildren(chip, again);
@@ -1289,17 +1290,24 @@
     $$('[data-box]').forEach((input) => {
       input.value = box[input.dataset.box];
     });
-    const k = activeIndex();
-    $('#boxLegend').textContent = !k ? (inSet() ? `Box on ${state.set.canvases[0].label}, and every linked canvas` : 'Box')
-      : `Box on ${activeEntry().label}${ownOn(state.selected, k) ? ', its own position' : ' (changing it unlinks it)'}`;
+    drawBoxLegend();
     const panel = $(`#propsSection [data-kind="${layer.type}"]`);
     panel.querySelectorAll('[data-prop]').forEach((input) => {
-      const value = layer[input.dataset.prop];
+      const value = SIZE_KEYS.includes(input.dataset.prop) ? sizeOn(state.selected, input.dataset.prop)
+        : layer[input.dataset.prop];
       if (input.classList.contains('asset-select')) setAssetSelect(input, value || '');
       else if (input.type === 'checkbox') input.checked = Boolean(value);
       else if (input.type === 'color') input.value = (value || defaultColor(input)).slice(0, 7);
       else input.value = value === undefined ? (PROP_DEFAULTS[input.dataset.prop] ?? '') : value;
     });
+  }
+
+  // Whose box the X, Y, W and H fields edit, redrawn as soon as an edit
+  // gives the layer a position of its own.
+  function drawBoxLegend() {
+    const k = activeIndex();
+    $('#boxLegend').textContent = !k ? (inSet() ? `Box on ${state.set.canvases[0].label}, and every linked canvas` : 'Box')
+      : `Box on ${activeEntry().label}${ownField(state.selected, 'box', k) ? ', its own position' : ' (changing it unlinks it)'}`;
   }
 
   function defaultColor(input) {
@@ -1314,6 +1322,7 @@
         if (Number.isFinite(n)) {
           const i = state.selected;
           setBox(i, { ...boxAt(i), [input.dataset.box]: n });
+          drawBoxLegend();
           drawLayers();
           schedulePreview();
         }
@@ -1324,6 +1333,12 @@
       input.addEventListener(event, () => {
         const layer = current();
         const key = input.dataset.prop;
+        if (activeIndex() && SIZE_KEYS.includes(key)) {
+          const n = parseFloat(input.value);
+          if (Number.isFinite(n)) setOwnSize(state.selected, key, n);
+          else if (input.dataset.optional !== undefined) setOwnSize(state.selected, key, null);
+          return;
+        }
         if (input.type === 'checkbox') {
           if (input.checked) layer[key] = true; else delete layer[key];
         } else if (input.dataset.type === 'number') {
@@ -1495,7 +1510,7 @@
   }
 
   function commitBox(i, box) {
-    const linked = activeIndex() && !ownOn(i);
+    const linked = activeIndex() && !ownField(i, 'box');
     setBox(i, box);
     if (i === state.selected) {
       $$('[data-box]').forEach((input) => {
@@ -1580,6 +1595,7 @@
   const SET_CANVASES = JSON.parse(document.getElementById('setCanvases').textContent);
   const SET_KIND = 'wallrender-set';
   const MAX_TEXT_SIZE = 0.5; // wallrender.schema
+  const SIZE_KEYS = ['size', 'min_size']; // what a canvas may size on its own (wallrender.sets.LAYOUT_FIELDS)
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const round5 = (n) => Math.round(n * 100000) / 100000;
 
@@ -1660,6 +1676,53 @@
   const usableBackground = (bg) => Boolean(bg && (bg.color || (bg.asset && !isMissing(bg.asset))));
 
   const ownOn = (i, k = activeIndex()) => Boolean(k && state.set.canvases[k].layers[i]);
+
+  // Whether layer i has its own `box`, `size` or `min_size` on canvas k.
+  const ownField = (i, key, k = activeIndex()) => Boolean(k && state.set.canvases[k].layers[i]
+    && key in state.set.canvases[k].layers[i]);
+
+  // What a canvas gives a layer of its own, in words: "position", "size", or both.
+  function ownWhat(i, k = activeIndex()) {
+    const own = (k && state.set.canvases[k].layers[i]) || {};
+    const parts = [];
+    if ('box' in own) parts.push('position');
+    if (SIZE_KEYS.some((key) => key in own)) parts.push('size');
+    return parts.join(' and ');
+  }
+
+  // A text size as the canvas being edited draws it: its own, or the first
+  // canvas's scaled the way wallrender lays a linked layer out.
+  function sizeOn(i, key) {
+    const k = activeIndex();
+    const layer = state.template.layers[i];
+    if (!k) return layer[key];
+    const own = state.set.canvases[k].layers[i];
+    if (own && key in own) return own[key];
+    return relayout(layer, canvasSize(0), canvasSize(k))[key];
+  }
+
+  // Typing a size on another canvas gives the layer a size of its own
+  // there (null takes an own smallest size away). The smallest size never
+  // ends above the size, so the canvas stays valid for wallrender.
+  function setOwnSize(i, key, n) {
+    const k = activeIndex();
+    const entry = state.set.canvases[k];
+    const first = !SIZE_KEYS.some((s) => ownField(i, s, k));
+    const own = { ...(entry.layers[i] || {}) };
+    if (n === null) delete own[key]; else own[key] = n;
+    const size = 'size' in own ? own.size : sizeOn(i, 'size');
+    const min = 'min_size' in own ? own.min_size : sizeOn(i, 'min_size');
+    if (size !== undefined && min !== undefined && min > size) {
+      if (key === 'min_size') own.min_size = size; else own.min_size = n;
+    }
+    if (Object.keys(own).length) entry.layers[i] = own; else delete entry.layers[i];
+    drawLayers();
+    schedulePreview();
+    if (first && n !== null) {
+      sayStatus(`Layer ${i + 1} now has its own ${shortLabel(activeEntry().label)} size. `
+        + `Relink puts it back on the ${firstShort()} layout.`);
+    }
+  }
 
   // Where layer i sits on the canvas being edited.
   function boxAt(i) {
@@ -1925,8 +1988,11 @@
     if (!inSet()) return;
     const n = state.template.layers.length;
     const parts = state.set.canvases.slice(1).map((entry) => {
-      const own = Object.keys(entry.layers).length;
-      return `${entry.label}: ${own} own position${own === 1 ? '' : 's'}, ${n - own} linked`;
+      const owns = Object.values(entry.layers);
+      const placed = owns.filter((f) => 'box' in f).length;
+      const sized = owns.filter((f) => SIZE_KEYS.some((key) => key in f)).length;
+      return `${entry.label}: ${placed} own position${placed === 1 ? '' : 's'}`
+        + `${sized ? `, ${sized} own size${sized === 1 ? '' : 's'}` : ''}, ${n - owns.length} linked`;
     });
     $('#setSummary').textContent = `✓ Words, colours and QR data shared by every canvas · ${parts.join(' · ')}`;
   }
