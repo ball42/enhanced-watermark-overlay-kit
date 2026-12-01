@@ -63,3 +63,33 @@ def test_a_new_name_uploads_without_asking(page):
     page.wait_for_function(
         "document.querySelector('#assetStatus').textContent === 'Uploaded asset new-badge.'")
     assert dialogs == []
+
+
+def test_an_accented_name_asks_about_the_folded_id(page):
+    # The page predicts the server's id to ask first, so it folds accents the
+    # same way: Ñandú.png is nandu, the logo already in the library.
+    open_designer(page, uses_logo())
+    upload(page, "Nandu.png", (0, 0, 255))
+    page.wait_for_function(
+        "document.querySelector('#assetStatus').textContent === 'Uploaded asset nandu.'")
+    messages = []
+    page.once("dialog", lambda d: (messages.append(d.message), d.dismiss()))
+    upload(page, "Ñandú.png", (255, 128, 0))
+    page.wait_for_function(
+        "document.querySelector('#assetStatus').textContent.startsWith('Not uploaded')")
+    assert messages == ["nandu is already in the library. Replace it?"]
+    assert served_color(page, "nandu") == (0, 0, 255)
+
+
+def test_a_name_with_no_usable_letters_uploads_under_a_generated_id(page):
+    open_designer(page, uses_logo())
+    dialogs = []
+    page.on("dialog", lambda d: (dialogs.append(d.message), d.dismiss()))
+    upload(page, "ロゴ.png", (0, 0, 255))
+    page.wait_for_function(
+        "document.querySelector('#assetStatus').textContent === 'Uploaded asset asset-1.'")
+    upload(page, "標誌.png", (255, 128, 0))
+    page.wait_for_function(
+        "document.querySelector('#assetStatus').textContent === 'Uploaded asset asset-2.'")
+    assert dialogs == []
+    assert served_color(page, "asset-1") == (0, 0, 255)

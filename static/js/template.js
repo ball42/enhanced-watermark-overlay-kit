@@ -855,11 +855,18 @@
     }
   }
 
+  // Letters that Unicode does not split into a base letter and a mark.
+  const ID_FOLD = { 'ß': 'ss', 'æ': 'ae', 'œ': 'oe', 'ø': 'o', 'đ': 'd', 'ð': 'd', 'ł': 'l', 'þ': 'th', 'ı': 'i' };
+
   // The asset id the server derives from a file name: the same rule as
-  // _id_from_filename() in views/template_api.py.
+  // _id_from_filename() in views/template_api.py. Accents fold to their
+  // base letter (Ñandú.png is nandu). Empty when nothing usable is left:
+  // the server then gives the next free asset-N, which is never a replace.
   function assetIdFromName(name) {
-    const stem = name.replace(/^.*[\\/]/, '').replace(/\.[^.]*$/, '').toLowerCase();
-    return stem.replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64);
+    const stem = name.replace(/^.*[\\/]/, '').replace(/\.[^.]*$/, '').toLowerCase()
+      .replace(/[ßæœøđðłþı]/g, (c) => ID_FOLD[c])
+      .normalize('NFKD').replace(/\p{M}/gu, '');
+    return stem.replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64).replace(/-+$/, '');
   }
 
   // Uploading a file whose id is already in the library replaces that
@@ -877,11 +884,11 @@
       if (!file) return;
       e.target.value = '';
       const id = assetIdFromName(file.name);
-      if (!confirmReplace(id)) {
+      if (id && !confirmReplace(id)) {
         assetStatus(`Not uploaded: kept the existing asset ${id}.`);
         return;
       }
-      const replacing = state.assets.some((a) => a.id === id);
+      const replacing = Boolean(id) && state.assets.some((a) => a.id === id);
       const form = new FormData();
       form.append('file', file);
       try {
