@@ -612,3 +612,54 @@ def test_import_a_bundle_rezipped_by_finder(client):
     assert body["template"] == logo_template()
     assert body["assets"] == ["logo"]
     assert body["skipped"] == []
+
+
+# --- a package must fit what Open and JAWA's store accept ----------------------
+
+
+def noise_png(width, height):
+    """A PNG that barely compresses: about width*height*3 bytes, like a photo."""
+    buffer = io.BytesIO()
+    Image.frombytes("RGB", (width, height), os.urandom(width * height * 3)).save(buffer, "PNG", compress_level=0)
+    return buffer.getvalue()
+
+
+def photo_template(asset="photo"):
+    return dict(TEMPLATE, name="Lobby", canvas={"width": 1600, "height": 2670},
+                background={"asset": asset})
+
+
+def upload_bytes(client, data, name):
+    return client.post("/api/template/assets", data={"file": (io.BytesIO(data), name)},
+                       content_type="multipart/form-data")
+
+
+def test_a_12_8_mb_background_is_refused_by_name_instead_of_a_package_open_refuses(client):
+    photo = noise_png(1600, 2670)
+    assert 12.7e6 < len(photo) < 12.9e6
+    assert upload_bytes(client, photo, "photo.png").status_code == 201
+    resp = client.post("/api/template/package", json={"template": photo_template()})
+    assert resp.status_code == 413
+    problem = " ".join(resp.get_json()["problems"])
+    assert "'photo'" in problem and "16 MB" in problem
+    assert f"{len(photo) / 2**20:.1f} MB" in problem  # 12.2 MB, binary like the 16
+    # The .zip still carries it, and opens.
+    bundle = export(client, photo_template()).data
+    assert import_file(client, bundle, "lobby.zip").status_code == 200
+
+
+def test_every_package_the_export_lets_through_opens(client, app):
+    from views.template_api import MAX_PACKAGE_BYTES
+    assert MAX_PACKAGE_BYTES < app.config["MAX_CONTENT_LENGTH"]
+    # The largest PNG whose package still fits, give or take a few rows.
+    side = 1600
+    height = int(MAX_PACKAGE_BYTES * 3 / 4 / (side * 3 + 1)) - 2
+    photo = noise_png(side, height)
+    assert upload_bytes(client, photo, "photo.png").status_code == 201
+    resp = client.post("/api/template/package", json={"template": photo_template()})
+    assert resp.status_code == 200
+    assert MAX_PACKAGE_BYTES - 64 * 1024 < len(resp.data) <= MAX_PACKAGE_BYTES
+    client.delete("/api/template/assets/photo")
+    opened = import_file(client, resp.data, "a-long-template-name-for-the-multipart-header.brander.json")
+    assert opened.status_code == 200, opened.get_json()
+    assert opened.get_json()["assets"] == ["photo"]
