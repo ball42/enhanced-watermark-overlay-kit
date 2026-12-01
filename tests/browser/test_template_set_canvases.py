@@ -197,3 +197,44 @@ def test_a_layer_with_only_an_ipad_size_copies_and_keeps_its_box_linked(designer
     page.click('[aria-label="Copy layer 1"]')
     page.wait_for_function("JSON.parse(localStorage.getItem('ewok-template-draft')).template.layers.length === 3")
     assert draft(page)["canvases"][1]["layers"] == {"0": {"size": 0.04}, "1": {"size": 0.04}}
+
+
+# ── The device check covers every canvas ──
+
+
+def test_one_device_check_covers_every_canvas(designer, tmp_path):
+    page = designer
+    add_ipad(page)
+    squeeze_name_on_ipad(page)
+    pick(page, "iphone", "1290×2796")
+    csv = tmp_path / "fleet.csv"
+    csv.write_text("device_name,jss_id\r\nFront Desk iPhone,1\r\nLab,2\r\n")
+    page.set_input_files("#fleetFile", str(csv))
+    page.wait_for_function("document.querySelector('#fleetStatus').textContent.includes('Checked 2 devices')")
+    # Both names fit the iPhone being edited; the long one is too wide for the iPad's narrow box.
+    assert page.text_content("#fleetFitCount") == "1"
+    assert page.text_content("#fleetFitOf") == "of 2 devices fits every canvas with no warnings"
+    assert "2 canvases" in page.text_content("#fleetStatus")
+    row = page.locator("#fleetSheet > li").first
+    assert row.locator(".tpl-fleet-name").text_content() == "Front Desk iPhone"
+    warning = row.locator(".tpl-warnings li").first.inner_text()
+    assert warning.startswith("iPad:"), warning
+    assert "iPhone:" not in row.inner_text()
+    # The summary names the canvas of each problem.
+    kinds = page.locator("#fleetKinds .tpl-fleet-kind").first.inner_text()
+    assert "on iPad" in kinds, kinds
+    page.click("#preflightToggle")
+    lines = page.locator(".tpl-preflight-line").all_text_contents()
+    assert any("1 of 2 devices fit on every canvas" in t for t in lines), lines
+    page.keyboard.press("Escape")
+    # Fit the longest name works on the canvas being edited, where the names fit.
+    page.click("#fleetFitButton")
+    assert page.text_content("#fleetFitSay") == ("Names fit iPhone; they shrink on iPad. "
+                                                 "Open iPad above and fit them there.")
+    # Switching canvases leaves the results current.
+    pick(page, "ipad-square", "2732×2732")
+    assert page.is_hidden("#fleetStale")
+    assert not page.evaluate("document.querySelector('#fleetSummary').classList.contains('is-stale')")
+    page.click("#preflightToggle")
+    lines = page.locator(".tpl-preflight-line").all_text_contents()
+    assert not any("out of date" in t for t in lines), lines

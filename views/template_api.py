@@ -317,42 +317,75 @@ def preview_batch():
     browser) and return a small thumbnail and the warnings for each. The
     values are used for this request only and never stored. The page sends
     the list in chunks; `first` is the number of the chunk's first device, so
-    an unnamed one is still called by its row in the file."""
+    an unnamed one is still called by its row in the file.
+
+    Send `set` instead of `template` to check every canvas of a template set:
+    each device is rendered on each canvas, its warnings come back per canvas
+    (in `canvases`, in the set's order), and its thumbnail is of the first
+    canvas that warns (`thumb_canvas`), so a name cut off only on the iPad
+    is seen while the iPhone is being edited."""
     body = _json_body()
     devices = body.get("devices") if isinstance(body, dict) else None
-    if not isinstance(devices, list) or "template" not in body \
+    has_set = isinstance(body, dict) and "set" in body
+    if not isinstance(devices, list) or has_set == ("template" in body) \
             or not all(isinstance(d, dict) for d in devices):
-        return jsonify({"error": "Send JSON with a template and a devices list of value objects."}), 400
+        return jsonify({"error": "Send JSON with a template (or a set) and a devices list of value objects."}), 400
     if len(devices) > MAX_BATCH:
         return jsonify({"error": f"At most {MAX_BATCH} devices at a time."}), 400
     first = body.get("first", 1)
     if type(first) is not int or first < 1:
         return jsonify({"error": "first must be a whole number from 1."}), 400
-    template = body["template"]
-    problems = validate(template)
+    if has_set:
+        problems = wsets.validate_set(body["set"])
+        canvases = [] if problems else wsets.expand(body["set"])
+    else:
+        problems = validate(body["template"])
+        canvases = [{"template": body["template"]}]
     if problems:
         return jsonify({"problems": problems}), 400
+    readable = [math.ceil(READABLE_MIN * c["template"]["canvas"]["height"]) for c in canvases]
     assets = folder_assets(_folder())
     results = []
     cpu_started = time.thread_time()
     try:
         for n, values in enumerate(devices, first):
-            # The same render and lint as render_with_lint(), keeping the text
-            # sizes it measured so the summary can name the smallest one.
-            image, missing, fits, hidden, qrs = _render(template, values, assets, fits=[], hidden=[],
-                                                        qrs=[], cache=ASSET_CACHE)
-            warnings = _lint_warnings(template, values, assets, image, missing, fits, hidden, qrs)
-            smallest = min(fits, key=lambda f: f.used, default=None)
-            image = _thumb(image)
             label = values.get("device_name") or values.get("serial_number") or f"Device {n}"
-            results.append({
-                "label": str(label), "warnings": warnings, "kinds": [warning_kind(w) for w in warnings],
-                "smallest_text": smallest and {"px": smallest.used, "layer": smallest.index},
-                "thumb": _png_data_url(image),
-            })
+            checked, smallest, thumb, first_thumb = [], None, None, None
+            for k, canvas in enumerate(canvases):
+                template = canvas["template"]
+                # The same render and lint as render_with_lint(), keeping the text
+                # sizes it measured so the summary can name the smallest one.
+                image, missing, fits, hidden, qrs = _render(template, values, assets, fits=[], hidden=[],
+                                                            qrs=[], cache=ASSET_CACHE)
+                warnings = _lint_warnings(template, values, assets, image, missing, fits, hidden, qrs)
+                checked.append({"warnings": warnings, "kinds": [warning_kind(w) for w in warnings]})
+                # Across canvases, the smallest text is the one furthest below
+                # its own canvas's readable size.
+                for f in fits:
+                    if smallest is None or f.used / readable[k] < smallest[0].used / readable[smallest[1]]:
+                        smallest = (f, k)
+                if thumb is None and warnings:
+                    thumb = (_thumb(image), k)
+                elif k == 0:
+                    first_thumb = _thumb(image)
+            thumb = thumb or (first_thumb, 0)  # no canvas warns: the first canvas
+            result = {"label": str(label), "thumb": _png_data_url(thumb[0])}
+            if has_set:
+                f, k = smallest or (None, None)
+                result.update({
+                    "canvases": checked, "thumb_canvas": thumb[1],
+                    "smallest_text": f and {"px": f.used, "layer": f.index, "canvas": k, "readable_px": readable[k]},
+                })
+            else:
+                f = smallest and smallest[0]
+                result.update({**checked[0], "smallest_text": f and {"px": f.used, "layer": f.index}})
+            results.append(result)
     except TemplateError as err:
         return jsonify({"problems": err.problems}), 422
-    response = jsonify({"results": results, "readable_px": math.ceil(READABLE_MIN * template["canvas"]["height"])})
+    out = {"results": results, "readable_px": readable[0]}
+    if has_set:
+        out["canvases"] = [{"id": c["id"], "label": c["label"], "readable_px": r} for c, r in zip(canvases, readable)]
+    response = jsonify(out)
     # CPU time of this request's thread, which a busy machine does not inflate
     # the way it does wall time; the device check's budget test reads it.
     cpu_ms = (time.thread_time() - cpu_started) * 1000

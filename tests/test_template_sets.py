@@ -199,3 +199,48 @@ def test_the_page_offers_the_set_canvases(client):
     offered = json.loads(html[start:html.index("</script>", start)])
     assert [c["id"] for c in offered["canvases"]] == list(wsets.CANVASES)
     assert offered["max"] == wsets.MAX_CANVASES
+
+
+# --- the device check covers every canvas -----------------------------------
+
+
+def squeezed_set():
+    """The kiosk set with no logo, its name layer narrow on the iPad only."""
+    template = json.loads(json.dumps(TEMPLATE))
+    template["layers"] = template["layers"][1:]
+    tset = wsets.add_canvas(template, "ipad-square")
+    tset["canvases"][1]["layers"]["0"] = {"box": {"x": 0.47, "y": 0.54, "w": 0.06, "h": 0.05}}
+    return tset
+
+
+def test_preview_batch_checks_each_device_on_every_canvas_of_a_set(client):
+    devices = [{"device_name": "Front Desk iPhone", "jss_id": 1}, {"device_name": "Lab", "jss_id": 2}]
+    resp = client.post("/api/template/preview-batch", json={"set": squeezed_set(), "devices": devices})
+    assert resp.status_code == 200, resp.get_json()
+    body = resp.get_json()
+    assert [c["id"] for c in body["canvases"]] == ["iphone", "ipad-square"]
+    assert [c["label"] for c in body["canvases"]] == ["iPhone (portrait)", "iPad (square)"]
+    first = body["results"][0]
+    assert first["label"] == "Front Desk iPhone"
+    iphone, ipad = first["canvases"]
+    assert iphone["warnings"] == [] and iphone["kinds"] == []
+    assert ipad["warnings"] and set(ipad["kinds"]) & {"shrank", "cut_off", "too_small"}
+    assert all(w.startswith("layer 0:") for w in ipad["warnings"])
+    # The thumbnail is of a canvas that warns, and says which.
+    assert first["thumb_canvas"] == 1
+    with Image.open(io.BytesIO(base64.b64decode(first["thumb"].split(",", 1)[1]))) as img:
+        assert img.width == img.height  # the square iPad, not the tall iPhone
+    # The smallest text is named by its canvas, against that canvas's readable size.
+    small = first["smallest_text"]
+    assert small["canvas"] == 1 and small["layer"] == 0
+    assert small["readable_px"] == body["canvases"][1]["readable_px"]
+
+
+def test_preview_batch_refuses_a_set_and_a_template_together_or_a_bad_set(client):
+    tset = squeezed_set()
+    both = client.post("/api/template/preview-batch",
+                       json={"set": tset, "template": tset["template"], "devices": [{}]})
+    assert both.status_code == 400
+    bad = client.post("/api/template/preview-batch", json={"set": {"kind": "nope"}, "devices": [{}]})
+    assert bad.status_code == 400
+    assert bad.get_json()["problems"]
