@@ -319,7 +319,7 @@
       $('.tpl-preview').classList.remove('is-stale');
       state.contrastFixes = render.contrast || [];
       state.preflight = { rendered: true, target: body.target, warnings: render.warnings, kinds: render.kinds || [] };
-      showWarnings(render.warnings);
+      showWarnings(render.warnings, null, inSet() ? `No warnings on ${activeEntry().label}.` : null);
       showStress(body.renders.slice(1));
       state.lastImage = render.image;
       state.lastRendered = sent;
@@ -330,14 +330,13 @@
       };
       showWarnings(render.device_warnings, $('#deviceWarnings'),
         pickedDevices().length ? 'Fits every selected device.' : 'No devices selected.');
-      setWarningCount(render.warnings.length);
+      drawSetWarnings();
+      drawWarningTotals();
       const nd = render.device_warnings.length;
       $('#tabDevices').textContent = nd ? `Devices and safe areas (${nd})` : 'Devices and safe areas';
       const shownSize = canvasSize(activeIndex());
       const size = shownSize ? `${shownSize[0]}×${shownSize[1]} ` : '';
       setStatus(`Rendered ${size}with ${previewSubject()}.`);
-      const n = render.warnings.length;
-      announcePreview(n ? `Preview: ${n} warning${n > 1 ? 's' : ''}.` : 'Preview: no warnings.');
       drawPreflight();
     } catch (err) {
       if (err.name !== 'AbortError') {
@@ -447,22 +446,74 @@
     list.forEach((w) => {
       const li = document.createElement('li');
       li.className = blocked ? 'rb-alert is-blocked' : 'rb-alert rb-alert--warn';
-      // wallrender counts layers from 0; this page numbers them from 1.
-      // Each "layer N" becomes a button that selects that layer's box.
-      let at = 0;
-      w.replace(/\blayer (\d+)/g, (m, n, offset) => {
-        li.append(w.slice(at, offset));
-        const i = Number(n);
-        const layer = state.template.layers[i];
-        li.append(layer ? warnLayerButton(i, layer) : `layer ${i + 1}`);
-        at = offset + m.length;
-        return m;
-      });
-      li.append(w.slice(at));
+      appendWarning(li, w);
       const fixFrom = fix || (!target && !blocked ? sampleFix() : null);
       if (fixFrom) li.append(...contrastFixButtons(w, fixFrom));
       ul.append(li);
     });
+  }
+
+  // wallrender counts layers from 0; this page numbers them from 1.
+  // Each "layer N" becomes a button that selects that layer's box.
+  function appendWarning(li, w) {
+    let at = 0;
+    w.replace(/\blayer (\d+)/g, (m, n, offset) => {
+      li.append(w.slice(at, offset));
+      const i = Number(n);
+      const layer = state.template.layers[i];
+      li.append(layer ? warnLayerButton(i, layer) : `layer ${i + 1}`);
+      at = offset + m.length;
+      return m;
+    });
+    li.append(w.slice(at));
+  }
+
+  // ── Warnings on the other canvases of a set ──
+  // The stage renders the canvas being edited; set-preview renders the
+  // others (renderSetFrames) and lints each, so a name cut off on the iPad
+  // shows here while the iPhone is open, named by its canvas.
+
+  // [{ k, entry, warnings, kinds }] for every other canvas rendered so far.
+  function otherCanvasWarnings() {
+    if (!inSet() || !state.setFrames) return [];
+    return state.set.canvases.map((entry, k) => ({ k, entry, got: state.setFrames[entry.id] }))
+      .filter(({ k, got }) => k !== state.set.active && got && Array.isArray(got.warnings))
+      .map(({ k, entry, got }) => ({ k, entry, warnings: got.warnings, kinds: got.kinds || got.warnings.map(() => 'other') }));
+  }
+
+  // Whether an other canvas has not answered yet (just added, or switched to).
+  const otherCanvasesPending = () => inSet()
+    && otherCanvasWarnings().length < state.set.canvases.length - 1;
+
+  function drawSetWarnings() {
+    const ul = $('#setWarningList');
+    const others = otherCanvasWarnings().filter((o) => o.warnings.length);
+    ul.hidden = !others.length;
+    ul.replaceChildren(...others.flatMap(({ k, entry, warnings }) => warnings.map((w) => {
+      const li = el('li', 'rb-alert rb-alert--warn tpl-set-warning');
+      li.append(el('strong', '', `${entry.label}: `));
+      appendWarning(li, w);
+      const m = /\blayer (\d+)/.exec(w);
+      const go = el('button', 'tpl-warn-layer tpl-set-warning-go', `Edit on ${shortLabel(entry.label)}`);
+      go.type = 'button';
+      go.addEventListener('click', () => {
+        pickCanvas(k);
+        if (m) focusLayer(Number(m[1]));
+      });
+      li.append(' ', go);
+      return li;
+    })));
+  }
+
+  // The badge, the tab and the spoken outcome count every canvas.
+  function drawWarningTotals() {
+    const p = state.preflight;
+    if (!p || !p.rendered) return;
+    const others = otherCanvasWarnings().reduce((n, o) => n + o.warnings.length, 0);
+    const n = p.warnings.length + others;
+    setWarningCount(n);
+    announcePreview(n ? `Preview: ${n} warning${n > 1 ? 's' : ''}${others ? `, ${others} on other canvases` : ''}.`
+      : 'Preview: no warnings.');
   }
 
   // ── Contrast: a low-contrast warning carries its fix ──
@@ -1858,6 +1909,9 @@
       state.setFrames = Object.fromEntries(body.canvases.map((c) => [c.id, c]));
       drawFrames();
       drawSetSummary();
+      drawSetWarnings();
+      drawWarningTotals();
+      drawPreflight();
     } catch (err) {
       if (err.name !== 'AbortError') $('#setSummary').textContent = '✕ Not rendered: could not reach EWOK.';
     }
@@ -3670,7 +3724,7 @@
   function showWarningsTab() {
     $('#tabWarnings').click();
     $('#stage').scrollIntoView({ block: 'nearest' });
-    const first = $('#warningList button');
+    const first = $('#warningList button') || $('#setWarningList button');
     if (first) first.focus({ preventScroll: true });
     closePreflight();
   }
@@ -3700,21 +3754,37 @@
       return { state: 'info', text: 'Device check is out of date', action: ['Check again', checkFleet] };
     }
     const fit = fleetResults.filter((r) => !r.warnings.length).length;
+    // The device check renders the canvas being edited, so a set names it.
+    const where = inSet() ? ` on ${shortLabel(activeEntry().label)}` : '';
     return fit === n
-      ? { state: 'ok', text: `${fit.toLocaleString()} of ${plural(n, 'device')} fit` }
-      : { state: 'warn', text: `${fit.toLocaleString()} of ${plural(n, 'device')} fit`, action: ['Show', () => showFleet('attention')] };
+      ? { state: 'ok', text: `${fit.toLocaleString()} of ${plural(n, 'device')} fit${where}` }
+      : { state: 'warn', text: `${fit.toLocaleString()} of ${plural(n, 'device')} fit${where}`, action: ['Show', () => showFleet('attention')] };
   }
 
+  // In a set it counts every canvas, and names the ones that warn.
   function warningLine(p) {
     const kinds = p.kinds.length === p.warnings.length ? p.kinds : p.warnings.map(() => 'other');
     const counts = {};
-    kinds.filter((k) => k !== 'target').forEach((k) => { counts[k] = (counts[k] || 0) + 1; });
+    const add = (k) => { counts[k] = (counts[k] || 0) + 1; };
+    const mine = kinds.filter((k) => k !== 'target');
+    mine.forEach(add);
+    const others = otherCanvasWarnings();
+    others.forEach((o) => o.kinds.forEach(add));
     const total = Object.values(counts).reduce((a, b) => a + b, 0);
-    if (!total) return { state: 'ok', text: 'No warnings on the sample device' };
+    if (!total) {
+      if (otherCanvasesPending()) return { state: 'info', text: 'Checking the other canvases…' };
+      return { state: 'ok', text: inSet() ? `No warnings on any of the ${state.set.canvases.length} canvases`
+        : 'No warnings on the sample device' };
+    }
     const keys = Object.keys(counts);
-    const text = keys.length === 1
+    let text = keys.length === 1
       ? `${total} ${KIND_WORDS[keys[0]] || keys[0]} warning${total === 1 ? '' : 's'}`
       : `${plural(total, 'warning')}: ${keys.map((k) => `${counts[k]} ${KIND_WORDS[k] || k}`).join(', ')}`;
+    if (inSet()) {
+      const named = state.set.canvases.filter((entry, k) => (k === state.set.active ? mine.length
+        : others.some((o) => o.k === k && o.warnings.length))).map((entry) => shortLabel(entry.label));
+      text += ` on ${inWords(named)}`;
+    }
     return { state: 'warn', text, action: ['Show', showWarningsTab] };
   }
 
