@@ -29,13 +29,13 @@
             <span class="visually-hidden">Dark mode</span>
         </button>
     </header>
-    <div class="container">
+    <main class="container">
         <div class="page-intro">
             <h1>Template designer</h1>
             <p>Design a Brander wallpaper that fills in each device's details.</p>
         </div>
 
-        <main class="main-content" id="templateEditor">
+        <div class="main-content" id="templateEditor">
             <div class="tpl-actionbar" role="region" aria-label="Template name and export">
                 <div class="control-group tpl-actionbar-name">
                     <label for="tplName">Template</label>
@@ -61,7 +61,7 @@
                             <button type="button" class="rb-btn tpl-jawa-toggle" id="preflightToggle" aria-expanded="false" aria-controls="preflight" title="Is it ready for JAWA?"><i class="fas fa-chevron-down" aria-hidden="true"></i><span class="visually-hidden">Is it ready for JAWA?</span></button>
                         </div>
                         <section class="tpl-preflight" id="preflight" aria-labelledby="preflightHeading" hidden>
-                            <h4 id="preflightHeading" class="tpl-preflight-heading">Ready for JAWA?</h4>
+                            <h2 id="preflightHeading" class="tpl-preflight-heading">Ready for JAWA?</h2>
                             <p id="preflightVerdict" class="tpl-preflight-verdict"></p>
                             <ul id="preflightList" class="tpl-preflight-list"></ul>
                         </section>
@@ -80,7 +80,7 @@
                 <div class="tpl-controls">
 
                     <details class="rb-card section-container tpl-section" id="canvasSection" open>
-                        <summary><h3 id="canvasHeading" class="tpl-heading"><i class="fas fa-mobile-alt" aria-hidden="true"></i> Canvas</h3></summary>
+                        <summary><h2 id="canvasHeading" class="tpl-heading"><i class="fas fa-mobile-alt" aria-hidden="true"></i> Canvas</h2></summary>
                         <div class="control-group">
                             <label for="canvasPreset">Size</label>
                             <select id="canvasPreset">
@@ -131,7 +131,7 @@
                     </details>
 
                     <details class="rb-card section-container tpl-section" id="assetsSection">
-                        <summary><h3 id="assetsHeading" class="tpl-heading"><i class="fas fa-images" aria-hidden="true"></i> Assets</h3></summary>
+                        <summary><h2 id="assetsHeading" class="tpl-heading"><i class="fas fa-images" aria-hidden="true"></i> Assets</h2></summary>
                         <p class="tpl-hint">PNG or JPEG backgrounds and logos. Brander loads them by id from its assets folder.</p>
                         <ul id="assetList" class="tpl-asset-list"></ul>
                         <div class="tpl-asset-actions">
@@ -146,7 +146,7 @@
                     </details>
 
                     <section class="rb-card section-container" aria-labelledby="layersHeading">
-                        <h3 id="layersHeading" class="tpl-heading"><i class="fas fa-layer-group" aria-hidden="true"></i> Layers</h3>
+                        <h2 id="layersHeading" class="tpl-heading"><i class="fas fa-layer-group" aria-hidden="true"></i> Layers</h2>
                         <p class="tpl-hint">Drawn top to bottom: later layers sit on top.</p>
                         <ol id="layerList" class="tpl-layer-list"></ol>
                         <div class="tpl-row tpl-history">
@@ -165,7 +165,7 @@
 
                     <div id="propsHome" hidden>
                     <section class="rb-card section-container" aria-labelledby="propsHeading" id="propsSection" hidden>
-                        <h3 id="propsHeading" class="tpl-heading"><i class="fas fa-sliders-h" aria-hidden="true"></i> <span id="propsTitle">Layer</span></h3>
+                        <h2 id="propsHeading" class="tpl-heading"><i class="fas fa-sliders-h" aria-hidden="true"></i> <span id="propsTitle">Layer</span></h2>
 
                         <fieldset class="control-group tpl-fieldset">
                             <legend>Box (fractions of the canvas, 0 to 1)</legend>
@@ -286,7 +286,7 @@
                     </div>
 
                     <details class="rb-card section-container tpl-section" id="rolesSection">
-                        <summary><h3 id="rolesHeading" class="tpl-heading"><i class="fas fa-user-tag" aria-hidden="true"></i> Roles</h3></summary>
+                        <summary><h2 id="rolesHeading" class="tpl-heading"><i class="fas fa-user-tag" aria-hidden="true"></i> Roles</h2></summary>
                         <p class="tpl-hint">Change the background and wording by the device's role, read from a Jamf extension attribute. A role's text prints through variables such as <code>{{ '{{' }}role.title{{ '}}' }}</code>; <code>{{ '{{' }}role.name{{ '}}' }}</code> is the role itself.</p>
                         <label class="tpl-inline"><input type="checkbox" id="rolesOn"> Use role variants</label>
                         <div id="rolesBody" hidden>
@@ -307,7 +307,7 @@
                     </details>
 
                     <details class="rb-card section-container tpl-section" id="valuesSection" open>
-                        <summary><h3 id="valuesHeading" class="tpl-heading"><i class="fas fa-tablet-alt" aria-hidden="true"></i> Sample device</h3></summary>
+                        <summary><h2 id="valuesHeading" class="tpl-heading"><i class="fas fa-tablet-alt" aria-hidden="true"></i> Sample device</h2></summary>
                         <p class="tpl-hint">Pick the device above the preview. Edit its values here.</p>
                         <script type="application/json" id="sampleDevices">{{ sample_devices | tojson }}</script>
                         {% set field_labels = {'device_name': 'Device name', 'serial_number': 'Serial number',
@@ -357,7 +357,7 @@
                             <p id="savedSampleStatus" class="tpl-status" aria-live="polite"></p>
                             <p class="tpl-hint">Saved devices stay in this browser. They are never part of a download.</p>
                         </div>
-                        <h4 class="tpl-subheading">Your devices</h4>
+                        <h3 class="tpl-subheading">Your devices</h3>
                         <p class="tpl-hint">Check the template against a device list, such as a Jamf Pro inventory export. The header row names the values (<code>device_name</code>, <code>asset_tag</code>, <code>location.building</code>). Up to 200 rows. EWOK keeps nothing from the file unless you turn on Remember, which keeps it in this browser only.</p>
                         <div class="tpl-row">
                             <label class="rb-btn rb-btn--outline ewok-btn--neutral tpl-file-btn">
@@ -383,7 +383,7 @@
                                 <div class="tpl-fleet-bar" id="fleetBar" role="img"></div>
                                 <div class="tpl-fleet-filters" id="fleetFilters" role="group" aria-label="Show devices"></div>
                                 <section class="tpl-fleet-names" id="fleetNames" aria-labelledby="fleetNamesHeading" hidden>
-                                    <h5 class="tpl-fleet-subhead" id="fleetNamesHeading">Name length, in characters</h5>
+                                    <h4 class="tpl-fleet-subhead" id="fleetNamesHeading">Name length, in characters</h4>
                                     <p class="tpl-fleet-names-say" id="fleetNamesSay"></p>
                                     <div class="tpl-fleet-fit" id="fleetFit" hidden>
                                         <button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="fleetFitButton"><i class="fas fa-text-height" aria-hidden="true"></i> Fit the longest name</button>
@@ -392,11 +392,11 @@
                                     <div class="tpl-fleet-strip" id="fleetStrip" role="group" aria-label="Devices by name length. Arrow keys move between devices; Enter previews one."></div>
                                     <p class="tpl-fleet-strip-key" aria-hidden="true"><span><span class="tpl-fleet-dot is-fit"></span> Fits</span> <span><span class="tpl-fleet-dot is-shrank"></span> Shrinks or is cut off</span> <span><span class="tpl-fleet-key-line"></span> Break point</span></p>
                                 </section>
-                                <h5 class="tpl-fleet-subhead" id="fleetKindsHeading">By problem</h5>
+                                <h4 class="tpl-fleet-subhead" id="fleetKindsHeading">By problem</h4>
                                 <ul class="tpl-fleet-kinds" id="fleetKinds" aria-labelledby="fleetKindsHeading"></ul>
-                                <h5 class="tpl-fleet-subhead" id="fleetLayersHeading">By layer</h5>
+                                <h4 class="tpl-fleet-subhead" id="fleetLayersHeading">By layer</h4>
                                 <ul class="tpl-fleet-kinds" id="fleetLayers" aria-labelledby="fleetLayersHeading"></ul>
-                                <h5 class="tpl-fleet-subhead" id="fleetBuildingsHeading" hidden>By building</h5>
+                                <h4 class="tpl-fleet-subhead" id="fleetBuildingsHeading" hidden>By building</h4>
                                 <ul class="tpl-fleet-kinds" id="fleetBuildings" aria-labelledby="fleetBuildingsHeading"></ul>
                                 <dl class="tpl-fleet-facts" id="fleetFacts"></dl>
                                 <p class="tpl-fleet-report"><button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="fleetReport"><i class="fas fa-file-arrow-down" aria-hidden="true"></i> Download report (.csv)</button></p>
@@ -409,7 +409,7 @@
 
                 <aside class="preview-panel tpl-preview" aria-labelledby="previewHeading">
                     <div class="tpl-preview-head">
-                        <h3 id="previewHeading"><i class="fas fa-eye" aria-hidden="true"></i> Preview</h3>
+                        <h2 id="previewHeading"><i class="fas fa-eye" aria-hidden="true"></i> Preview</h2>
                         <span id="warningCount" class="rb-badge tpl-warn-count"></span>
                         <button type="button" class="rb-btn rb-btn--outline ewok-btn--neutral" id="downloadPreview" disabled><i class="fas fa-file-image" aria-hidden="true"></i> Download preview PNG</button>
                     </div>
@@ -502,15 +502,15 @@
             </div>
             <dialog class="tpl-downloads" id="downloadsDialog" aria-labelledby="downloadsHeading">
                 <div class="tpl-downloads-head">
-                    <h3 id="downloadsHeading"><i class="fas fa-list" aria-hidden="true"></i> Downloads for JAWA</h3>
+                    <h2 id="downloadsHeading"><i class="fas fa-list" aria-hidden="true"></i> Downloads for JAWA</h2>
                     <button type="button" class="rb-btn rb-btn--ghost rb-btn--sm" id="downloadsClose"><i class="fas fa-xmark" aria-hidden="true"></i> Close</button>
                 </div>
                 <p class="tpl-hint">The last 20 packages downloaded in this browser. JAWA's template store shows the same sha256 for each upload, so you can tell which design devices run.</p>
                 <ol id="downloadsList" class="tpl-downloads-list"></ol>
                 <p class="tpl-downloads-foot"><button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="downloadsClear"><i class="fas fa-trash" aria-hidden="true"></i> Clear the list</button></p>
             </dialog>
-        </main>
-    </div>
+        </div>
+    </main>
 
     <script src="{{ static_v('js/template.js') }}"></script>
 </body>

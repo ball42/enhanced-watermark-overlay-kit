@@ -84,7 +84,7 @@ def test_ctrl_z_in_the_text_field_undoes_only_the_typing(designer):
 def test_a_role_name_keeps_its_spelling_after_undo_and_reload(designer):
     page = designer
     roles = "document.querySelectorAll('#variantList input[type=text]').length"
-    title = "#variantList > li:first-child h4"
+    title = "#variantList > li:first-child h3"
     page.click("#rolesSection > summary")  # the Roles section starts collapsed
     page.check("#rolesOn")
     page.click("#addVariant")

@@ -1507,7 +1507,7 @@
 
   function variantCard(title, variant, onChange, extras) {
     const li = document.createElement('li');
-    const h = document.createElement('h4');
+    const h = document.createElement('h3');
     h.textContent = title;
     li.append(h);
     if (extras) extras(li);
