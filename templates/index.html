@@ -28,18 +28,18 @@
             <span class="visually-hidden">Dark mode</span>
         </button>
     </header>
-    <div class="container">
+    <main class="container">
         <div class="page-intro">
             <h1>Photo editor</h1>
             <p>Upload an image, adjust it, and add text, overlays and a watermark.</p>
         </div>
 
-        <main class="main-content">
+        <div class="main-content">
             <!-- Upload -->
             <section class="upload-section">
                 <div class="upload-area" id="uploadArea" role="button" tabindex="0" aria-label="Upload image">
                     <i class="fas fa-cloud-upload-alt"></i>
-                    <h3>Drop your image here or click to browse</h3>
+                    <h2>Drop your image here or click to browse</h2>
                     <p>Supports JPG, PNG, GIF, BMP, WebP (Max 16MB)</p>
                     <input type="file" id="fileInput" accept="image/*" style="display:none;">
                 </div>
@@ -53,7 +53,7 @@
                     <!-- Image Controls -->
                     <section class="rb-card section-container">
                         <div class="section-header" data-section="imageSection" role="button" tabindex="0" aria-expanded="true">
-                            <h3><i class="fas fa-sliders-h"></i> Image Controls</h3>
+                            <h2><i class="fas fa-sliders-h"></i> Image Controls</h2>
                             <i class="fas fa-chevron-down collapse-icon" id="imageSection-icon"></i>
                         </div>
                         <div class="section-content" id="imageSection-content">
@@ -103,7 +103,7 @@
                     <!-- Wallpaper Mode -->
                     <section class="rb-card section-container">
                         <div class="section-header" data-section="wallpaperSection" role="button" tabindex="0" aria-expanded="false">
-                            <h3><i class="fas fa-mobile-alt"></i> Wallpaper Mode</h3>
+                            <h2><i class="fas fa-mobile-alt"></i> Wallpaper Mode</h2>
                             <i class="fas fa-chevron-down collapse-icon collapsed" id="wallpaperSection-icon"></i>
                         </div>
                         <div class="section-content collapsed" id="wallpaperSection-content">
@@ -143,7 +143,7 @@
                     <!-- Text Overlays -->
                     <section class="rb-card section-container">
                         <div class="section-header" data-section="textSection" role="button" tabindex="0" aria-expanded="false">
-                            <h3><i class="fas fa-font"></i> Text Overlays</h3>
+                            <h2><i class="fas fa-font"></i> Text Overlays</h2>
                             <i class="fas fa-chevron-down collapse-icon collapsed" id="textSection-icon"></i>
                         </div>
                         <div class="section-content collapsed" id="textSection-content">
@@ -157,7 +157,7 @@
                     <!-- Image Overlays -->
                     <section class="rb-card section-container">
                         <div class="section-header" data-section="imageOverlaySection" role="button" tabindex="0" aria-expanded="false">
-                            <h3><i class="fas fa-images"></i> Image Overlays</h3>
+                            <h2><i class="fas fa-images"></i> Image Overlays</h2>
                             <i class="fas fa-chevron-down collapse-icon collapsed" id="imageOverlaySection-icon"></i>
                         </div>
                         <div class="section-content collapsed" id="imageOverlaySection-content">
@@ -171,7 +171,7 @@
                     <!-- Background -->
                     <section class="rb-card section-container">
                         <div class="section-header" data-section="backgroundSection" role="button" tabindex="0" aria-expanded="false">
-                            <h3><i class="fas fa-palette"></i> Background</h3>
+                            <h2><i class="fas fa-palette"></i> Background</h2>
                             <i class="fas fa-chevron-down collapse-icon collapsed" id="backgroundSection-icon"></i>
                         </div>
                         <div class="section-content collapsed" id="backgroundSection-content">
@@ -250,7 +250,7 @@
                     <!-- Watermark -->
                     <section class="rb-card section-container">
                         <div class="section-header" data-section="watermarkSection" role="button" tabindex="0" aria-expanded="false">
-                            <h3><i class="fas fa-tint"></i> Watermark</h3>
+                            <h2><i class="fas fa-tint"></i> Watermark</h2>
                             <i class="fas fa-chevron-down collapse-icon collapsed" id="watermarkSection-icon"></i>
                         </div>
                         <div class="section-content collapsed" id="watermarkSection-content">
@@ -314,7 +314,7 @@
 
                 <!-- Preview Panel -->
                 <aside class="preview-panel">
-                    <h3><i class="fas fa-eye"></i> Preview</h3>
+                    <h2><i class="fas fa-eye"></i> Preview</h2>
                     <div id="previewContainer">
                         <p>Upload an image to see preview</p>
                     </div>
@@ -329,8 +329,8 @@
                     </div>
                 </aside>
             </div>
-        </main>
-    </div>
+        </div>
+    </main>
 
     <script src="{{ static_v('js/app.js') }}"></script>
 </body>
