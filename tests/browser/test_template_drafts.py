@@ -1,7 +1,8 @@
 """Template designer in a browser: designs kept as drafts.
 
-Open asks before it replaces an edited design, and two tabs on one draft
-say so instead of replacing each other's design.
+Open asks before it replaces an edited design. Each design is its own draft,
+so New template or Open never writes over another, and two tabs on one
+draft say so instead of replacing each other's design.
 """
 
 import json
@@ -82,6 +83,59 @@ def test_an_untouched_template_opens_without_asking(page):
     assert asked == []
     assert page.input_value("#tplName") == "Opened"
 
+
+# ── One draft per design ────────────────────────────────
+
+def test_new_template_keeps_the_last_design_as_its_own_draft(page):
+    open_designer(page)
+    rename(page, "Lobby")
+    page.once("dialog", lambda d: d.accept())
+    page.click("#moreActions > summary")
+    page.click("#newTemplate")
+    rename(page, "Library")
+    drafts = page.evaluate(DRAFT_LIST)
+    assert [d["name"] for d in drafts] == ["Library", "Lobby"]
+    kept = page.evaluate(f"JSON.parse(localStorage.getItem('ewok-draft:' + {json.dumps(drafts[1]['id'])}))")
+    assert kept["template"]["name"] == "Lobby"
+    assert drafts[0]["thumb"].startswith("data:image/jpeg")  # from the last render
+    page.reload()
+    page.wait_for_selector("#previewImage:not([hidden])")
+    assert page.input_value("#tplName") == "Library"
+    assert status(page) == "Restored your last draft."
+
+
+def test_open_keeps_the_last_design_as_its_own_draft(page):
+    open_designer(page)
+    rename(page, "Lobby")
+    page.once("dialog", lambda d: d.accept())
+    open_file(page)
+    page.wait_for_function(f"{DRAFT_LIST}.length === 2")
+    assert [d["name"] for d in page.evaluate(DRAFT_LIST)] == ["Opened", "Lobby"]
+
+
+def test_drafts_keep_the_ten_newest(page):
+    page.add_init_script("""
+        if (!localStorage.getItem('ewok-drafts')) {
+          const list = [];
+          for (let i = 0; i < 10; i++) {
+            const t = {schema_version: 1, name: 'Old ' + i, canvas: {width: 1290, height: 2796},
+                       background: {color: '#000000'}, layers: []};
+            localStorage.setItem('ewok-draft:old' + i, JSON.stringify({template: t, roleLabels: {}}));
+            list.push({id: 'old' + i, name: t.name, at: i, thumb: ''});
+          }
+          localStorage.setItem('ewok-drafts', JSON.stringify(list));
+        }""")
+    open_designer(page)
+    assert page.input_value("#tplName") == "Old 0"  # a new tab opens the newest
+    page.once("dialog", lambda d: d.accept())
+    page.click("#moreActions > summary")
+    page.click("#newTemplate")
+    rename(page, "Fresh")
+    drafts = page.evaluate(DRAFT_LIST)
+    assert len(drafts) == 10
+    assert drafts[0]["name"] == "Fresh"
+    assert "old9" not in [d["id"] for d in drafts]
+    assert page.evaluate("localStorage.getItem('ewok-draft:old9')") is None
 
 
 def test_the_single_draft_from_before_opens_once_and_moves_into_the_list(page):
@@ -170,6 +224,23 @@ def test_a_reload_says_when_it_shows_the_other_tabs_design(two_tabs):
     second.wait_for_selector("#previewImage:not([hidden])")
     assert second.input_value("#tplName") == "First's edit"
     assert status(second) == "Restored your last draft, as another tab last changed it."
+
+
+def test_two_new_templates_in_two_tabs_are_two_drafts(page):
+    open_designer(page)
+    page.once("dialog", lambda d: d.accept())
+    page.click("#moreActions > summary")
+    page.click("#newTemplate")
+    other = page.context.new_page()
+    open_designer(other)
+    other.once("dialog", lambda d: d.accept())
+    other.click("#moreActions > summary")
+    other.click("#newTemplate")
+    rename(page, "One")
+    rename(other, "Two")
+    other.wait_for_timeout(300)
+    assert sorted(d["name"] for d in page.evaluate(DRAFT_LIST)) == ["One", "Two"]
+    assert page.is_hidden("#draftConflict") and other.is_hidden("#draftConflict")
 
 
 @pytest.mark.parametrize("width", [390, 1280])
