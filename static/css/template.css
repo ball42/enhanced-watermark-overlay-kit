@@ -1218,15 +1218,36 @@ button.tpl-fleet-fact-link {
 
 /* Assets the template names that the library no longer has: one row each,
    with where it is used and the way back (Upload, Remove from template). */
-.tpl-actionbar .tpl-missing {
+.tpl-actionbar .tpl-missing,
+.tpl-actionbar .tpl-conflict {
   flex-basis: 100%;
   margin: 0;
   padding: var(--space-sm) var(--space-md);
   font-size: 0.9rem;
 }
 
-.tpl-actionbar .tpl-missing[hidden] {
+.tpl-actionbar .tpl-missing[hidden],
+.tpl-actionbar .tpl-conflict[hidden] {
   display: none;
+}
+
+/* Another tab changed this design: what happened, then Load or Keep mine. */
+.tpl-conflict > i {
+  margin-top: 0.2rem;
+}
+
+.tpl-conflict-text {
+  margin: var(--space-xs) 0 var(--space-sm);
+}
+
+.tpl-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.tpl-conflict-actions .rb-btn {
+  min-height: 44px;
 }
 
 .tpl-missing > i {

@@ -23,7 +23,7 @@ def designer(page, request):
 
 
 def draft(page):
-    return page.evaluate("JSON.parse(localStorage.getItem('ewok-template-draft') || 'null')")
+    return page.evaluate("JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id) || 'null')")
 
 
 def add_ipad(page):
@@ -100,7 +100,7 @@ def test_the_ipad_boxes_match_wallrender(designer):
     page = designer
     add_ipad(page)
     drag(page, 1, -60)
-    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-template-draft')).canvases[1].layers[1]")
+    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)).canvases[1].layers[1]")
     saved = draft(page)
     tset = {"kind": wsets.KIND, "set_version": 1, "name": "x", "template": saved["template"],
             "canvases": [{**c, "layers": c["layers"]} for c in saved["canvases"]]}
@@ -116,7 +116,7 @@ def test_the_set_survives_a_reload(designer):
     page = designer
     add_ipad(page)
     drag(page, 1, -60)
-    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-template-draft')).canvases[1].layers[1]")
+    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)).canvases[1].layers[1]")
     page.reload()
     page.wait_for_selector("#frames .tpl-frame[data-canvas='iphone'] img:not(.is-waiting)")
     assert "a set of 2 canvases" in page.inner_text("#ioStatus")
@@ -129,7 +129,7 @@ def test_one_download_gives_the_set_zip_and_it_opens_again(designer, tmp_path):
     page.fill("#tplName", "Kiosk")
     add_ipad(page)
     drag(page, 1, -60)
-    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-template-draft')).canvases[1].layers[1]")
+    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)).canvases[1].layers[1]")
     saved = draft(page)
     with page.expect_download() as got:
         page.click("#downloadPackage")
@@ -160,13 +160,13 @@ def test_moving_a_layer_keeps_its_ipad_position_with_it(page):
     page.wait_for_selector("#previewImage:not([hidden])")
     add_ipad(page)
     drag(page, 1, -60)
-    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-template-draft')).canvases[1].layers[1]")
+    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)).canvases[1].layers[1]")
     own = draft(page)["canvases"][1]["layers"]["1"]
     page.click('[aria-label="Move layer 2 up"]')
-    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-template-draft')).canvases[1].layers[0]")
+    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)).canvases[1].layers[0]")
     assert draft(page)["canvases"][1]["layers"] == {"0": own}
     page.click('[aria-label="Delete layer 1"]')
-    page.wait_for_function("Object.keys(JSON.parse(localStorage.getItem('ewok-template-draft'))"
+    page.wait_for_function("Object.keys(JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id))"
                            ".canvases[1].layers).length === 0")
 
 

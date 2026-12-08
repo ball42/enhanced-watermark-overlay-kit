@@ -14,7 +14,7 @@ STYLED = {
 
 
 def draft(page):
-    return json.loads(page.evaluate("localStorage.getItem('ewok-template-draft')"))["template"]
+    return json.loads(page.evaluate("localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)"))["template"]
 
 
 def test_copy_adds_the_same_layer_below_it_and_selects_it(page):

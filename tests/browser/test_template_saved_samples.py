@@ -129,7 +129,7 @@ def test_saved_values_stay_out_of_the_draft_and_the_download(designer):
     page = designer
     type_my_ipad(page)
     save_as(page, "My iPad")
-    draft = page.evaluate("localStorage.getItem('ewok-template-draft')") or ""
+    draft = page.evaluate("localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)") or ""
     assert "IT-0001" not in draft and "My iPad" not in draft
     with page.expect_download() as info:
         page.click("#downloadPackage")
