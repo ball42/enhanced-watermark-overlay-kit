@@ -1,9 +1,17 @@
-"""Template designer in a browser: Open asks before it replaces an edited design."""
+"""Template designer in a browser: designs kept as drafts.
+
+Open asks before it replaces an edited design, and two tabs on one draft
+say so instead of replacing each other's design.
+"""
 
 import json
 
+import pytest
+
 ASK = "Start a new template? The current design is not saved unless you downloaded it."
-TAB_DRAFT = "JSON.parse(localStorage.getItem('ewok-template-draft') || 'null')"
+TAB_DRAFT = ("JSON.parse(localStorage.getItem('ewok-draft:'"
+             " + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id) || 'null')")
+DRAFT_LIST = "JSON.parse(localStorage.getItem('ewok-drafts') || '[]')"
 OPENED = {"schema_version": 1, "name": "Opened", "canvas": {"width": 1290, "height": 2796},
           "background": {"color": "#112233"},
           "layers": [{"type": "text", "text": "Opened", "box": {"x": 0.1, "y": 0.6, "w": 0.8, "h": 0.05},
@@ -73,3 +81,105 @@ def test_an_untouched_template_opens_without_asking(page):
     page.wait_for_function("document.querySelector('#ioStatus').textContent.startsWith('Opened opened.json.')")
     assert asked == []
     assert page.input_value("#tplName") == "Opened"
+
+
+
+def test_the_single_draft_from_before_opens_once_and_moves_into_the_list(page):
+    old = {"template": {**OPENED, "name": "From before"}, "roleLabels": {"lobby": "Lobby"}}
+    page.add_init_script(f"if (!sessionStorage.getItem('seeded')) {{ sessionStorage.setItem('seeded', '1');"
+                         f" localStorage.setItem('ewok-template-draft', {json.dumps(json.dumps(old))}); }}")
+    open_designer(page)
+    assert page.input_value("#tplName") == "From before"
+    assert page.evaluate("localStorage.getItem('ewok-template-draft')") is None
+    assert [d["name"] for d in page.evaluate(DRAFT_LIST)] == ["From before"]
+    assert page.evaluate(TAB_DRAFT)["roleLabels"] == {"lobby": "Lobby"}
+
+
+# ── Two tabs on one draft ───────────────────────────────
+
+@pytest.fixture()
+def two_tabs(page):
+    """Two designer tabs on the same draft: the second opens the newest."""
+    open_designer(page)
+    add_text_layer(page)
+    rename(page, "Shared")
+    other = page.context.new_page()
+    open_designer(other)
+    assert other.input_value("#tplName") == "Shared"
+    return page, other
+
+
+def select_layer(page, i):
+    page.locator("#layerList > li").nth(i).click()
+
+
+def test_an_edit_in_one_tab_shows_changed_in_another_tab_in_the_other(two_tabs):
+    first, second = two_tabs
+    assert first.is_hidden("#draftConflict")  # the second tab opening it changed nothing
+    select_layer(first, 0)
+    rename(first, "First's edit")
+    second.wait_for_selector("#draftConflict:not([hidden])")
+    assert second.inner_text("#draftConflict .rb-alert__title") == "Changed in another tab"
+    assert second.is_visible("#draftLoad") and second.inner_text("#draftLoad") == "Load"
+    assert second.is_visible("#draftKeep") and second.inner_text("#draftKeep") == "Keep mine"
+    # The second tab's own edit waits: it does not write over the first's.
+    add_text_layer(second)
+    second.wait_for_timeout(500)
+    assert first.evaluate(TAB_DRAFT)["template"]["name"] == "First's edit"
+    assert first.is_hidden("#draftConflict")
+
+
+def test_keep_mine_keeps_both_designs(two_tabs):
+    first, second = two_tabs
+    rename(first, "First's edit")
+    second.wait_for_selector("#draftConflict:not([hidden])")
+    second.fill("#tplName", "Second's edit")
+    second.click("#draftKeep")
+    assert second.is_hidden("#draftConflict")
+    assert status(second).startswith("Kept your design as a separate draft.")
+    second.wait_for_function(f"{DRAFT_LIST}.length === 2")
+    names = sorted(d["name"] for d in second.evaluate(DRAFT_LIST))
+    assert names == ["First's edit", "Second's edit"]
+    assert first.evaluate(TAB_DRAFT)["template"]["name"] == "First's edit"
+    second.reload()
+    second.wait_for_selector("#previewImage:not([hidden])")
+    assert second.input_value("#tplName") == "Second's edit"
+    assert status(second) == "Restored your last draft."
+
+
+def test_load_shows_the_other_tabs_design(two_tabs):
+    first, second = two_tabs
+    add_text_layer(first)
+    rename(first, "First's edit")
+    second.wait_for_selector("#draftConflict:not([hidden])")
+    second.click("#draftLoad")
+    assert second.is_hidden("#draftConflict")
+    assert second.input_value("#tplName") == "First's edit"
+    assert layer_count(second) == 4
+    assert status(second) == "Loaded the design from the other tab."
+    # Back on one design: the next edit in either tab is no surprise to the other.
+    rename(second, "Together")
+    first.wait_for_selector("#draftConflict:not([hidden])")
+
+
+def test_a_reload_says_when_it_shows_the_other_tabs_design(two_tabs):
+    first, second = two_tabs
+    rename(first, "First's edit")
+    second.wait_for_selector("#draftConflict:not([hidden])")
+    second.reload()
+    second.wait_for_selector("#previewImage:not([hidden])")
+    assert second.input_value("#tplName") == "First's edit"
+    assert status(second) == "Restored your last draft, as another tab last changed it."
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_the_banner_fits_at_phone_and_desktop_width(two_tabs, width):
+    first, second = two_tabs
+    second.set_viewport_size({"width": width, "height": 844})
+    rename(first, "First's edit")
+    second.wait_for_selector("#draftConflict:not([hidden])")
+    assert second.evaluate("document.documentElement.scrollWidth") == width
+    for button in ("#draftLoad", "#draftKeep"):
+        box = second.locator(button).bounding_box()
+        assert box["height"] >= 44
+        assert box["x"] >= 0 and box["x"] + box["width"] <= width

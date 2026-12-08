@@ -61,48 +61,191 @@
   let previewTimer = null;
   let previewController = null;
 
-  // ── Draft ──────────────────────────────────────────
-  // The template is kept in this browser after every edit, so a reload or a
-  // closed tab does not lose it. Leaving with edits not downloaded asks first.
+  // ── Drafts ─────────────────────────────────────────
+  // Each design is kept in this browser under its own key after every edit,
+  // so a reload or a closed tab does not lose it, and New template or Open
+  // starts another draft instead of writing over this one (DRAFTS_MAX are
+  // kept, newest first, in DRAFTS_KEY). sessionStorage holds which draft this
+  // tab is on and what it last wrote there, so a reload comes back to this
+  // tab's design and says so when another tab changed it since. Leaving with
+  // edits not downloaded asks first.
 
-  const DRAFT_KEY = 'ewok-template-draft';
+  const LEGACY_DRAFT_KEY = 'ewok-template-draft'; // the one draft every tab shared, before drafts had ids
+  const DRAFTS_KEY = 'ewok-drafts';
+  const DRAFT_PREFIX = 'ewok-draft:';
+  const TAB_KEY = 'ewok-draft-tab';
+  const DRAFTS_MAX = 10;
+  const REPLACE_CONFIRM = 'Start a new template? The current design is not saved unless you downloaded it.';
   let dirty = false;
+  let draftId = null; // this tab's draft; null for a new template not edited yet
+  let draftRev = null; // what this tab last wrote to it
+  let theirs = null; // another tab's newer version of this draft, waiting on Load or Keep mine
 
-  function saveDraft() {
-    try {
-      // Role labels ride with the draft, not the template: wallrender has no field for them.
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({
-        template: state.template, roleLabels: state.roleLabels,
-        canvases: state.set ? state.set.canvases : null, active: state.set ? state.set.active : 0,
-      }));
-    } catch (err) { /* storage full or blocked: the tab still works */ }
-  }
+  const newDraftId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const draftKey = (id) => DRAFT_PREFIX + id;
 
-  function readDraft() {
+  function parseJson(text) {
     try {
-      let draft = JSON.parse(localStorage.getItem(DRAFT_KEY));
-      if (draft && Array.isArray(draft.layers)) draft = { template: draft, roleLabels: {} }; // the old shape
-      if (!draft || typeof draft !== 'object' || !draft.template || !Array.isArray(draft.template.layers)) return null;
-      const labels = draft.roleLabels;
-      const canvases = Array.isArray(draft.canvases) && draft.canvases.length > 1 ? draft.canvases : null;
-      return { template: draft.template, roleLabels: labels && typeof labels === 'object' ? labels : {},
-        canvases, active: Number.isInteger(draft.active) ? draft.active : 0 };
+      return JSON.parse(text);
     } catch (err) {
       return null;
     }
   }
 
-  function restoreDraft(draft) {
+  function readStored(store, key) {
+    try {
+      return parseJson(store.getItem(key));
+    } catch (err) {
+      return null; // storage blocked
+    }
+  }
+
+  function readDraftList() {
+    const list = readStored(localStorage, DRAFTS_KEY);
+    return Array.isArray(list) ? list.filter((d) => d && typeof d.id === 'string') : [];
+  }
+
+  // A stored draft in the shape loadTemplate takes, or null.
+  function parseDraft(draft) {
+    if (draft && Array.isArray(draft.layers)) draft = { template: draft, roleLabels: {} }; // the oldest shape
+    if (!draft || typeof draft !== 'object' || !draft.template || !Array.isArray(draft.template.layers)) return null;
+    const labels = draft.roleLabels;
+    const canvases = Array.isArray(draft.canvases) && draft.canvases.length > 1 ? draft.canvases : null;
+    return { template: draft.template, roleLabels: labels && typeof labels === 'object' ? labels : {},
+      canvases, active: Number.isInteger(draft.active) ? draft.active : 0, rev: draft.rev || null };
+  }
+
+  const readDraft = (id) => parseDraft(readStored(localStorage, draftKey(id)));
+
+  function rememberTab() {
+    try {
+      sessionStorage.setItem(TAB_KEY, JSON.stringify({ id: draftId, rev: draftRev }));
+    } catch (err) { /* storage blocked */ }
+  }
+
+  // Role labels ride with the draft, not the template: wallrender has no field for them.
+  const draftBody = () => ({ template: state.template, roleLabels: state.roleLabels,
+    canvases: state.set ? state.set.canvases : null, active: state.set ? state.set.active : 0 });
+
+  // The same design, whichever tab wrote it.
+  const sameDesign = (a, b) => JSON.stringify([a.template, a.canvases || null, a.roleLabels || {}])
+    === JSON.stringify([b.template, b.canvases || null, b.roleLabels || {}]);
+
+  // An untouched new template has nothing to lose or keep.
+  const untouched = () => !state.set && JSON.stringify(state.template) === JSON.stringify(newTemplate());
+
+  // Write this tab's draft at the front of the list; past DRAFTS_MAX the
+  // oldest go. Storage full: give up the older half and try once more.
+  function storeDraft(body) {
+    const list = readDraftList().filter((d) => d.id !== draftId);
+    list.unshift({ id: draftId, name: state.template.name || '', at: body.at, thumb: previewThumb() });
+    const write = (keep) => {
+      list.splice(keep).forEach((d) => localStorage.removeItem(draftKey(d.id)));
+      localStorage.setItem(draftKey(draftId), JSON.stringify(body));
+      localStorage.setItem(DRAFTS_KEY, JSON.stringify(list));
+    };
+    try {
+      write(DRAFTS_MAX);
+    } catch (err) {
+      try {
+        write(Math.max(1, Math.ceil(list.length / 2)));
+      } catch (again) { /* storage full or blocked: the tab still works */ }
+    }
+  }
+
+  function saveDraft() {
+    if (theirs) return; // held until Load or Keep mine, so neither tab's design is lost
+    if (!draftId) {
+      if (untouched()) return;
+      draftId = newDraftId();
+    }
+    draftRev = newDraftId();
+    storeDraft({ ...draftBody(), rev: draftRev, at: Date.now() });
+    rememberTab();
+  }
+
+  // The one draft every tab shared before drafts had ids becomes the newest draft.
+  function adoptLegacyDraft() {
+    try {
+      const old = parseDraft(parseJson(localStorage.getItem(LEGACY_DRAFT_KEY)));
+      if (!old) return;
+      const id = newDraftId();
+      const list = readDraftList();
+      list.unshift({ id, name: old.template.name || '', at: Date.now(), thumb: '' });
+      localStorage.setItem(draftKey(id), JSON.stringify({ ...old, rev: null }));
+      localStorage.setItem(DRAFTS_KEY, JSON.stringify(list.slice(0, DRAFTS_MAX)));
+      localStorage.removeItem(LEGACY_DRAFT_KEY);
+    } catch (err) { /* storage full or blocked: the old draft stays where it was */ }
+  }
+
+  // The draft this tab starts on: its own after a reload, the newest in a
+  // new tab, none when its last New template was not edited yet.
+  function startingDraft() {
+    adoptLegacyDraft();
+    const tab = readStored(sessionStorage, TAB_KEY);
+    if (tab && typeof tab === 'object') {
+      if (tab.id === null) return null;
+      const own = typeof tab.id === 'string' ? readDraft(tab.id) : null;
+      if (own) return { id: tab.id, draft: own, elsewhere: own.rev !== tab.rev };
+    }
+    const newest = readDraftList().find((d) => readDraft(d.id));
+    return newest ? { id: newest.id, draft: readDraft(newest.id), elsewhere: false } : null;
+  }
+
+  function restoreDraft({ id, draft, elsewhere }) {
+    draftId = id;
     try {
       loadTemplate(draft.template, draft.roleLabels, draft.canvases, draft.active);
-      ioStatus(draft.canvases ? `Restored your last draft: a set of ${draft.canvases.length} canvases.`
-        : 'Restored your last draft.');
+      const what = draft.canvases ? `Restored your last draft: a set of ${draft.canvases.length} canvases.`
+        : 'Restored your last draft.';
+      ioStatus(elsewhere ? `${what.slice(0, -1)}, as another tab last changed it.` : what);
     } catch (err) {
+      draftId = null;
       loadTemplate(newTemplate());
       ioStatus('Your last draft could not be opened, so this is a new template.');
     }
     dirty = false; // it is kept in this browser; nothing new to lose yet
     resetHistory();
+  }
+
+  function settleTheirs() {
+    theirs = null;
+    $('#draftConflict').hidden = true;
+  }
+
+  // Another tab wrote this tab's draft. The same design needs nothing;
+  // a different one waits on Load or Keep mine.
+  function bindDrafts() {
+    window.addEventListener('storage', (e) => {
+      if (!draftId || e.key !== draftKey(draftId)) return;
+      const other = parseDraft(parseJson(e.newValue));
+      if (!other) return;
+      if (sameDesign(other, draftBody())) {
+        settleTheirs();
+        draftRev = other.rev;
+        rememberTab();
+        return;
+      }
+      theirs = other;
+      $('#draftConflict').hidden = false;
+    });
+    $('#draftLoad').addEventListener('click', () => {
+      const t = theirs;
+      settleTheirs();
+      if (!t) return;
+      loadTemplate(t.template, t.roleLabels, t.canvases, t.active);
+      dirty = false;
+      resetHistory();
+      ioStatus('Loaded the design from the other tab.');
+      $('#tplName').focus();
+    });
+    $('#draftKeep').addEventListener('click', () => {
+      settleTheirs();
+      draftId = newDraftId();
+      saveDraft();
+      ioStatus("Kept your design as a separate draft. The other tab's design is kept too.");
+      $('#tplName').focus();
+    });
   }
 
   function markEdited() {
@@ -3782,10 +3925,8 @@
         sayStatus('Not downloaded: EWOK could not render the PNG. Try again after the next preview.');
       }
     });
-    // An untouched new template has nothing to lose, so New and Open need no confirm.
-    const untouched = () => !state.set && JSON.stringify(state.template) === JSON.stringify(newTemplate());
-    const REPLACE_CONFIRM = 'Start a new template? The current design is not saved unless you downloaded it.';
     $('#newTemplate').addEventListener('click', () => {
+      // An untouched new template has nothing to lose, so it needs no confirm.
       if (!untouched() && !confirm(REPLACE_CONFIRM)) return;
       loadTemplate(newTemplate());
       dirty = false;
@@ -4272,6 +4413,7 @@
     bindFleet();
     bindPreflight();
     bindDownloads();
+    bindDrafts();
     bindTabs();
     trackBarHeight();
     trackStageRoom();
@@ -4279,7 +4421,7 @@
     drawSet();
     drawLayers();
     drawProperties();
-    const draft = readDraft();
+    const draft = startingDraft();
     if (draft) {
       // Assets first, so a background or image asset shows in its select.
       loadAssets().catch(() => {}).finally(() => restoreDraft(draft));

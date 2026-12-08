@@ -68,6 +68,17 @@
                     </div>
                 </div>
                 <p id="ioStatus" class="tpl-status" aria-live="polite"></p>
+                <div id="draftConflict" class="rb-alert rb-alert--warn tpl-conflict" role="status" hidden>
+                    <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                    <div class="rb-alert__content">
+                        <p class="rb-alert__title">Changed in another tab</p>
+                        <p class="tpl-conflict-text">Another tab changed this design. This tab's edits wait until you pick: Load shows the other tab's version, Keep mine keeps yours as a separate draft.</p>
+                        <div class="tpl-conflict-actions">
+                            <button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="draftLoad">Load</button>
+                            <button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="draftKeep">Keep mine</button>
+                        </div>
+                    </div>
+                </div>
                 <div id="missingAssets" class="rb-alert rb-alert--warn tpl-missing" role="status" hidden>
                     <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
                     <div class="rb-alert__content">

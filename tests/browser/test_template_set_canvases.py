@@ -22,7 +22,7 @@ def designer(page, request):
 
 
 def draft(page):
-    return page.evaluate("JSON.parse(localStorage.getItem('ewok-template-draft') || 'null')")
+    return page.evaluate("JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id) || 'null')")
 
 
 def add_ipad(page):
@@ -42,7 +42,7 @@ def squeeze_name_on_ipad(page):
     """Give the name layer a narrow iPad box of its own, so the name shrinks there only."""
     page.click("#layerList > li:nth-child(1) .layer-select")
     page.fill("#propsSection [data-box='w']", "0.06")
-    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-template-draft')).canvases[1].layers[0]")
+    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)).canvases[1].layers[0]")
 
 
 # ── Warnings on every canvas ──
@@ -98,7 +98,7 @@ def test_the_ipad_can_have_its_own_background_and_the_set_zip_keeps_it(designer,
     page.check("input[name='bgKind'][value='color']")
     page.evaluate("""(() => { const c = document.querySelector('#bgColor');
         c.value = '#ff8800'; c.dispatchEvent(new Event('input', { bubbles: true })); })()""")
-    page.wait_for_function("(JSON.parse(localStorage.getItem('ewok-template-draft')).canvases[1].background"
+    page.wait_for_function("(JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)).canvases[1].background"
                            " || {}).color === '#FF8800'")
     saved = draft(page)
     assert saved["template"]["background"] == {"color": "#0B2545"}  # the iPhone keeps its own
@@ -131,7 +131,7 @@ def test_the_ipad_can_have_its_own_background_and_the_set_zip_keeps_it(designer,
     pick(page, "ipad-square", "2732×2732")
     assert page.input_value("#bgColor") == "#ff8800"
     page.check("input[name='bgKind'][value='same']")
-    page.wait_for_function("!('background' in JSON.parse(localStorage.getItem('ewok-template-draft')).canvases[1])")
+    page.wait_for_function("!('background' in JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)).canvases[1])")
 
 
 # ── A text size of the iPad's own ──
@@ -146,7 +146,7 @@ def test_the_ipad_size_field_shows_and_sets_an_ipad_size_that_relink_takes_back(
     shown = float(page.input_value("#propSize"))
     assert shown == pytest.approx(0.028)
     page.fill("#propSize", "0.04")
-    page.wait_for_function("(JSON.parse(localStorage.getItem('ewok-template-draft')).canvases[1].layers[0]"
+    page.wait_for_function("(JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)).canvases[1].layers[0]"
                            " || {}).size === 0.04")
     saved = draft(page)
     assert saved["template"]["layers"][0]["size"] == 0.028  # the iPhone keeps its size
@@ -155,7 +155,7 @@ def test_the_ipad_size_field_shows_and_sets_an_ipad_size_that_relink_takes_back(
     assert "now has its own iPad size" in page.inner_text("#previewStatus")
     # A smallest size above the iPad size is held at it, so the iPad stays valid.
     page.fill("#propMinSize", "0.05")
-    page.wait_for_function("(JSON.parse(localStorage.getItem('ewok-template-draft')).canvases[1].layers[0]"
+    page.wait_for_function("(JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)).canvases[1].layers[0]"
                            " || {}).min_size === 0.04")
     page.wait_for_function("document.querySelector('#previewStatus').textContent.startsWith('Rendered 2732×2732')")
     assert "1 own size" in page.inner_text("#setSummary")
@@ -189,13 +189,13 @@ def test_a_layer_with_only_an_ipad_size_copies_and_keeps_its_box_linked(designer
     add_ipad(page)
     page.click("#layerList > li:nth-child(1) .layer-select")
     page.fill("#propSize", "0.04")
-    page.wait_for_function("(JSON.parse(localStorage.getItem('ewok-template-draft')).canvases[1].layers[0]"
+    page.wait_for_function("(JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)).canvases[1].layers[0]"
                            " || {}).size === 0.04")
     # Its box still follows the iPhone: no ◆ on the stage, and the legend says so.
     assert not page.inner_text('#overlay .tpl-boxframe[data-index="0"] .tpl-boxlabel').endswith("◆")
     assert "(changing it unlinks it)" in page.inner_text("#boxLegend")
     page.click('[aria-label="Copy layer 1"]')
-    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-template-draft')).template.layers.length === 3")
+    page.wait_for_function("JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)).template.layers.length === 3")
     assert draft(page)["canvases"][1]["layers"] == {"0": {"size": 0.04}, "1": {"size": 0.04}}
 
 

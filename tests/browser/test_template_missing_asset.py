@@ -190,7 +190,7 @@ def test_a_missing_ipad_background_is_named_and_remove_keeps_the_set(page):
     page.click('[aria-label="Remove t from the template"]')
     page.click('[aria-label="Remove logo from the template"]')
     page.wait_for_selector("#missingAssets", state="hidden")
-    saved = page.evaluate("JSON.parse(localStorage.getItem('ewok-template-draft'))")
+    saved = page.evaluate("JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id))")
     assert len(saved["canvases"]) == 2
     assert "background" not in saved["canvases"][1]
     # The image layer (index 2) went; the QR's iPad position stayed with the QR.

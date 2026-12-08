@@ -11,7 +11,7 @@ def designer(page):
 
 
 def layers(page):
-    return page.evaluate("JSON.parse(localStorage.getItem('ewok-template-draft') || 'null')")["template"]["layers"]
+    return page.evaluate("JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id) || 'null')")["template"]["layers"]
 
 
 def wait_layers(page, n):
@@ -59,7 +59,7 @@ def test_undo_puts_a_dragged_box_back(designer):
 
     page.click("#undoButton")
     page.wait_for_function(
-        "y => JSON.parse(localStorage.getItem('ewok-template-draft')).template.layers[0].box.y === y", arg=start["y"])
+        "y => JSON.parse(localStorage.getItem('ewok-draft:' + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id)).template.layers[0].box.y === y", arg=start["y"])
     assert layers(page)[0]["box"] == start
     # One drag is one step: nothing older to undo.
     assert page.is_disabled("#undoButton")
