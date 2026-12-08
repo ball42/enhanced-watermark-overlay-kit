@@ -208,6 +208,15 @@
     resetHistory();
   }
 
+  // The form moves to another design (New template, Open): this one stays a
+  // draft of its own, and the next edit starts a new one.
+  function leaveDraft() {
+    draftId = null;
+    draftRev = null;
+    settleTheirs();
+    rememberTab();
+  }
+
   function settleTheirs() {
     theirs = null;
     $('#draftConflict').hidden = true;
@@ -3928,6 +3937,7 @@
     $('#newTemplate').addEventListener('click', () => {
       // An untouched new template has nothing to lose, so it needs no confirm.
       if (!untouched() && !confirm(REPLACE_CONFIRM)) return;
+      leaveDraft();
       loadTemplate(newTemplate());
       dirty = false;
       ioStatus('Started a new template.');
@@ -3953,6 +3963,7 @@
         ioStatus('Not opened: could not reach EWOK.');
         return;
       }
+      leaveDraft();
       if (body.set) {
         const opened = loadedSet(body.set);
         loadTemplate(opened.template, {}, opened.canvases, 0);
