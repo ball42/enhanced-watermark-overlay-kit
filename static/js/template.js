@@ -56,6 +56,95 @@
     setFrames: null, // the other canvases' last renders, by canvas id
   };
 
+  // ── Colour fields: the swatch and its hex, kept in step ──
+  // Hue alone can't tell a dark navy from a dark green for a colour-blind
+  // designer, and a brand guide gives colours as hex, so every swatch has
+  // a text field beside it that shows and takes "#RRGGBB". Code that sets a
+  // swatch goes through setSwatch(), so the text always matches.
+
+  let hexIds = 0;
+
+  // "#336699", "336699" or the short "#369": { hex: '#336699' }, else
+  // { error } in words. Short forms only when spelled out is allowed.
+  function parseHex(typed, allowShort) {
+    const t = typed.trim();
+    const digits = t.replace(/^#/, '');
+    if (!digits) return { error: 'Type a color as # and 6 hex digits, like #336699.' };
+    const bad = digits.match(/[^0-9a-f]/i);
+    if (bad) return { error: `"${bad[0]}" is not a hex digit: use 0 to 9 and A to F, like #336699.` };
+    if (digits.length === 6) return { hex: `#${digits.toUpperCase()}` };
+    if (digits.length === 3 && allowShort) return { hex: `#${[...digits.toUpperCase()].map((c) => c + c).join('')}` };
+    if (digits.length === 3) return {};
+    const tail = digits.length === 8 ? ' Transparency is not set here.' : '';
+    return { error: `${t} has ${digits.length} hex digit${digits.length === 1 ? '' : 's'}; a color needs 6, like #336699.${tail}` };
+  }
+
+  // Wraps a swatch with its hex field and error line; returns the wrapper,
+  // which callers hide and show in place of the swatch.
+  function attachHex(swatch, name) {
+    const field = document.createElement('div');
+    field.className = 'tpl-color-field';
+    const wrap = document.createElement('div');
+    wrap.className = 'tpl-color';
+    swatch.replaceWith(field);
+    const text = document.createElement('input');
+    text.type = 'text';
+    text.className = 'tpl-hex';
+    text.id = `${swatch.id || `swatch${++hexIds}`}Hex`;
+    text.setAttribute('aria-label', `${name}, hex`);
+    Object.assign(text, { autocomplete: 'off', spellcheck: false, maxLength: 9 });
+    text.setAttribute('autocapitalize', 'characters');
+    const error = document.createElement('small');
+    error.className = 'tpl-error tpl-hex-error';
+    error.id = `${text.id}Error`;
+    error.setAttribute('aria-live', 'polite'); // only a committed entry changes it
+    text.setAttribute('aria-describedby', error.id);
+    wrap.append(swatch, text);
+    field.append(wrap, error);
+    const clear = () => {
+      error.textContent = '';
+      text.removeAttribute('aria-invalid');
+    };
+    swatch.hexField = { show: () => { text.value = swatch.value.toUpperCase(); clear(); } };
+    swatch.hexField.show();
+    // A pick on the swatch writes the text.
+    ['input', 'change'].forEach((ev) => swatch.addEventListener(ev, swatch.hexField.show));
+    // Text writes the swatch as soon as it is a full colour, then tells the
+    // swatch's own listeners, which update the template and the preview.
+    const apply = (hex) => {
+      if (hex.toLowerCase() === swatch.value) return;
+      swatch.value = hex.toLowerCase();
+      swatch.dispatchEvent(new Event('input', { bubbles: true }));
+      swatch.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    text.addEventListener('input', () => {
+      const { hex } = parseHex(text.value, false);
+      if (!hex) return; // still typing: say nothing until Enter or Tab
+      const [typed, at] = [text.value, text.selectionStart];
+      apply(hex);
+      text.value = typed; // the designer's own spelling until they leave the field
+      text.setSelectionRange(at, at);
+      clear();
+    });
+    text.addEventListener('change', () => { // Enter, Tab or a click away
+      const { hex, error: problem } = parseHex(text.value, true);
+      if (hex) {
+        apply(hex);
+        swatch.hexField.show();
+        return;
+      }
+      error.textContent = `${problem} Still using ${swatch.value.toUpperCase()}.`;
+      text.setAttribute('aria-invalid', 'true');
+    });
+    return field;
+  }
+
+  // Sets a swatch from code (a redraw, Undo, a draft) and its hex with it.
+  function setSwatch(swatch, color) {
+    swatch.value = color.slice(0, 7).toLowerCase();
+    if (swatch.hexField) swatch.hexField.show();
+  }
+
   // ── Preview ────────────────────────────────────────
 
   let previewTimer = null;
@@ -880,7 +969,7 @@
     // "Same as iPhone" starts Color and Image from the first canvas's.
     const shown = bg || state.template.background || {};
     setAssetSelect($('#bgAsset'), shown.asset || '');
-    $('#bgColor').value = (shown.color || '#000000').slice(0, 7).toLowerCase();
+    setSwatch($('#bgColor'), shown.color || '#000000');
   }
 
   // ── Assets ─────────────────────────────────────────
@@ -1451,7 +1540,7 @@
         : layer[input.dataset.prop];
       if (input.classList.contains('asset-select')) setAssetSelect(input, value || '');
       else if (input.type === 'checkbox') input.checked = Boolean(value);
-      else if (input.type === 'color') input.value = (value || defaultColor(input)).slice(0, 7);
+      else if (input.type === 'color') setSwatch(input, value || defaultColor(input));
       else input.value = value === undefined ? (PROP_DEFAULTS[input.dataset.prop] ?? '') : value;
     });
   }
@@ -2375,10 +2464,11 @@
     asset.setAttribute('aria-label', `${title} background image`);
     const b = variant.background || {};
     bg.value = b.asset !== undefined ? 'asset' : b.color ? 'color' : '';
-    color.value = (b.color || '#0b2545').slice(0, 7);
+    color.value = (b.color || '#0b2545').slice(0, 7).toLowerCase();
     setAssetSelect(asset, b.asset || '');
+    const colorField = attachHex(color, `${title} background color`);
     const showBg = () => {
-      color.hidden = bg.value !== 'color';
+      colorField.hidden = bg.value !== 'color';
       asset.hidden = bg.value !== 'asset';
     };
     showBg();
@@ -2392,7 +2482,7 @@
     [bg, color, asset].forEach((el) => el.addEventListener('change', applyBg));
     color.addEventListener('input', applyBg);
     bgLabel.append(bg);
-    li.append(bgLabel, color, asset);
+    li.append(bgLabel, colorField, asset);
 
     const valuesLabel = document.createElement('label');
     valuesLabel.textContent = 'Text values, one per line: name = text';
@@ -4407,6 +4497,7 @@
   // ── Start ──────────────────────────────────────────
 
   function init() {
+    $$('input[type="color"][data-hex-name]').forEach((swatch) => attachHex(swatch, swatch.dataset.hexName));
     bindCanvas();
     bindAssets();
     bindLayerButtons();
