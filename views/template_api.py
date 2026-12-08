@@ -40,7 +40,12 @@ FORMATS = {"PNG": "png", "JPEG": "jpg"}
 EXTENSIONS = ("png", "jpg", "jpeg")
 GONE = "That asset is no longer in the library."
 MAX_BUNDLE_ENTRIES = 60
-MAX_BUNDLE_BYTES = 64 * 1024 * 1024  # uncompressed, checked before reading
+# What Open reads: a bundle's files add up to at most this, uncompressed, and
+# the upload itself is at most this too (not the app's 16 MB), so every .zip
+# Download .zip lets through opens again. Download .zip keeps OPEN_HEADROOM
+# clear of it for the form upload's multipart headers.
+MAX_BUNDLE_BYTES = 64 * 1024 * 1024
+OPEN_HEADROOM = 64 * 1024
 # The largest .brander.json Download for JAWA writes. Open and JAWA's
 # template store each take one upload of at most 16 MB (MAX_CONTENT_LENGTH,
 # and JAWA's own), and a package's form upload adds its multipart headers, so
@@ -866,6 +871,9 @@ def export_set():
             path = _asset_path(asset_id)
             bundle.write(path, os.path.basename(path))
         bundle.writestr("README.txt", SET_README.format(files=listing, set_file=f"{slug}.set.json"))
+        problem = _zip_wont_open(len(buffer.getbuffer()), bundle.infolist())
+    if problem:
+        return jsonify({"problems": [problem]}), 413
     buffer.seek(0)
     return send_file(buffer, mimetype="application/zip", as_attachment=True,
                      download_name=f"{slug}-set.zip")
@@ -935,9 +943,28 @@ def export_bundle():
             path = _asset_path(asset_id)
             bundle.write(path, os.path.basename(path))
         bundle.writestr("README.txt", README.format(name=name))
+        problem = _zip_wont_open(len(buffer.getbuffer()), bundle.infolist())
+    if problem:
+        return jsonify({"problems": [problem]}), 413
     buffer.seek(0)
     return send_file(buffer, mimetype="application/zip", as_attachment=True,
                      download_name=f"{name}.zip")
+
+
+def _zip_wont_open(size, entries):
+    """Why Open would refuse this .zip, naming its largest asset; None if it opens."""
+    files = [e for e in entries if not e.is_dir()]
+    if len(files) > MAX_BUNDLE_ENTRIES:
+        return (f"the .zip would hold {len(files)} files, and Open reads at most "
+                f"{MAX_BUNDLE_ENTRIES}. Use fewer image layers or role backgrounds")
+    if size <= MAX_BUNDLE_BYTES - OPEN_HEADROOM and sum(e.file_size for e in files) <= MAX_BUNDLE_BYTES:
+        return None
+    images = [e for e in files if e.filename.rsplit(".", 1)[-1].lower() in EXTENSIONS]
+    largest = max(images, key=lambda e: e.file_size)
+    asset_id = largest.filename.rsplit(".", 1)[0]
+    return (f"the .zip would be {_mb(size)}, and Open takes at most {_mb(MAX_BUNDLE_BYTES)}. "
+            f"Its largest asset, {asset_id!r}, is {_mb(largest.file_size)}. "
+            f"Save {asset_id!r} as a smaller JPEG and upload it again")
 
 
 @template_bp.route("/package", methods=["POST"])
@@ -1012,6 +1039,8 @@ def _os_litter(path):
 
 @template_bp.route("/import", methods=["POST"])
 def import_bundle():
+    # Open takes what Download .zip makes, which can be over the app's 16 MB.
+    request.max_content_length = MAX_BUNDLE_BYTES
     upload = request.files.get("file")
     if not upload:
         return jsonify({"error": "No file provided."}), 400

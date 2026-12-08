@@ -155,7 +155,7 @@ Template designer:
 | Upload folder | `static/uploads/` |
 | Temp folder | `temp/` |
 | Template asset library | `~/Library/Application Support/EWOK/template_assets` on a Mac, `$XDG_DATA_HOME/EWOK/template_assets` (or `~/.local/share/...`) on Linux; `EWOK_ASSETS_DIR` overrides |
-| Max file size | 16 MB |
+| Max file size | 16 MB; Open takes a `.zip` or package up to 64 MB, and Download .zip refuses, naming the largest asset, a bundle Open would not take back |
 | Photo formats | PNG, JPG, JPEG, GIF, BMP, WebP |
 | SECRET_KEY | `$SECRET_KEY` env var (random fallback) |
 

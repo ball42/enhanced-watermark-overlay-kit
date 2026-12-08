@@ -162,6 +162,16 @@ def test_a_set_zip_takes_a_background_only_one_canvas_uses(client):
     assert sorted(body["assets"]) == ["logo", "square-bg"]
 
 
+def test_a_set_zip_open_would_refuse_is_refused_by_its_largest_asset(client, monkeypatch):
+    import views.template_api as template_api
+    upload_logo(client)
+    monkeypatch.setattr(template_api, "MAX_BUNDLE_BYTES", 2048)
+    resp = client.post("/api/template/set-export", json={"set": kiosk_set()})
+    assert resp.status_code == 413
+    problem = " ".join(resp.get_json()["problems"])
+    assert "'logo'" in problem and "Open takes at most" in problem
+
+
 def test_a_bare_set_file_opens_as_the_set(client):
     tset = kiosk_set()
     resp = import_file(client, json.dumps(tset).encode(), "kiosk.set.json")

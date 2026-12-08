@@ -681,6 +681,69 @@ def test_the_exported_package_previews_through_wallrender(client, tmp_path):
         assert img.size == (300, 600)
 
 
+# --- a .zip must open again ----------------------------------------------------
+
+
+def two_photo_template():
+    return dict(photo_template("photo-a"), layers=[
+        {"type": "image", "asset": "photo-b", "box": {"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.4}}])
+
+
+def test_a_zip_just_over_16_mb_exports_and_opens_again(client):
+    """Two 1500x2000 photos of about 8.6 MB each: the .zip is over 16 MB."""
+    for name in ("photo-a.png", "photo-b.png"):
+        assert upload_bytes(client, noise_png(1500, 2000), name).status_code == 201
+    resp = export(client, two_photo_template())
+    assert resp.status_code == 200, resp.get_json()
+    assert 16 * 2**20 < len(resp.data) < 18 * 2**20
+    for asset_id in ("photo-a", "photo-b"):
+        client.delete(f"/api/template/assets/{asset_id}")
+    opened = import_file(client, resp.data, "a-long-template-name-for-the-multipart-header.zip")
+    assert opened.status_code == 200, opened.get_json()
+    assert sorted(opened.get_json()["assets"]) == ["photo-a", "photo-b"]
+
+
+def test_a_zip_open_would_refuse_is_refused_by_its_largest_asset(client, monkeypatch):
+    import views.template_api as template_api
+    small, large = noise_png(200, 200), noise_png(300, 300)
+    assert upload_bytes(client, small, "photo-a.png").status_code == 201
+    assert upload_bytes(client, large, "photo-b.png").status_code == 201
+    # Open's limit, scaled down: these two photos are just over it.
+    limit = len(small) + len(large) - 1024
+    monkeypatch.setattr(template_api, "MAX_BUNDLE_BYTES", limit)
+    resp = export(client, two_photo_template())
+    assert resp.status_code == 413
+    problem = " ".join(resp.get_json()["problems"])
+    assert "'photo-b'" in problem and "'photo-a'" not in problem
+    assert f"{len(large) / 2**20:.1f} MB" in problem
+    assert f"{limit / 2**20:.1f} MB" in problem and "Open" in problem
+    # One photo fits, and what the export lets through opens.
+    template = photo_template("photo-b")
+    resp = export(client, template)
+    assert resp.status_code == 200
+    client.delete("/api/template/assets/photo-b")
+    assert import_file(client, resp.data, "lobby.zip").status_code == 200
+
+
+def test_a_zip_with_more_files_than_open_reads_is_refused(client, monkeypatch):
+    import views.template_api as template_api
+    upload(client, "photo-a.png")
+    upload(client, "photo-b.png")
+    monkeypatch.setattr(template_api, "MAX_BUNDLE_ENTRIES", 3)  # the .json, README and 2 assets is 4
+    resp = export(client, two_photo_template())
+    assert resp.status_code == 413
+    problem = " ".join(resp.get_json()["problems"])
+    assert "4 files" in problem and "3" in problem
+
+
+def test_open_names_its_own_limit_when_a_file_is_too_big(client, monkeypatch):
+    import views.template_api as template_api
+    monkeypatch.setattr(template_api, "MAX_BUNDLE_BYTES", 2**20)
+    resp = import_file(client, b"x" * (2 * 2**20), "big.zip")
+    assert resp.status_code == 413
+    assert resp.get_json() == {"error": "That file is larger than 1 MB."}
+
+
 # An upload's id comes from its file name, which the person never sees as a
 # field: accented letters fold to their base letter, and a name with no usable
 # letters gets the next free asset-N, so the "Asset ids use..." error is only
