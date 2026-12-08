@@ -300,6 +300,69 @@ body {
   cursor: pointer;
 }
 
+/* A colour field: the swatch, its hex as text (typeable), and what is wrong
+   with a bad entry. The hex is what a colour-blind user reads. */
+.color-input {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: stretch;
+}
+
+.color-input input[type="color"],
+.control-group .color-input input[type="color"] {
+  flex: 0 0 44px;
+  width: 44px;
+  height: auto;
+  min-height: 36px;
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
+.color-input .color-hex,
+.control-group .color-input .color-hex {
+  flex: 1 1 auto;
+  /* a whole 6-digit hex, even in a narrow column */
+  min-width: calc(7ch + 2 * var(--space-sm) + 2px);
+  max-width: 9em;
+  width: auto;
+  margin: 0;
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  letter-spacing: 0.02em;
+}
+
+.color-input .color-hex:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-ring);
+}
+
+/* A bad entry: a thicker dashed edge and the words below, never hue alone. */
+.color-input .color-hex[aria-invalid="true"] {
+  border: 2px dashed var(--color-error);
+}
+
+.color-field .color-hex-error {
+  display: block;
+  max-width: 22em;
+  margin-top: var(--space-xs);
+  color: var(--color-error);
+  font-size: 0.8rem;
+}
+
+.color-field .color-hex-error:empty {
+  display: none;
+}
+
 .control-group input:focus,
 .control-group select:focus,
 .control-group textarea:focus {
