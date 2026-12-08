@@ -46,7 +46,8 @@ def create_app(config_name=None):
 
     @app.errorhandler(413)
     def too_large(_err):
-        mb = app.config['MAX_CONTENT_LENGTH'] // (1024 * 1024)
+        # A route can raise its own limit (Open takes up to 64 MB).
+        mb = request.max_content_length // (1024 * 1024)
         return jsonify(error=f"That file is larger than {mb} MB."), 413
 
     # The pages read /api/ errors as JSON, so these answers are JSON there
