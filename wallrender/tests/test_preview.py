@@ -314,3 +314,116 @@ def test_stress_help_names_the_role_renders(capsys):
         main(["preview", "--help"])
     help_text = " ".join(capsys.readouterr().out.split())
     assert "OUT-role-<key>" in help_text
+
+
+# --- a .brander.json package (what EWOK exports and JAWA stores) -------------
+
+
+def write_package(tmp_path, template, assets, name="basic.brander.json", **extra):
+    import base64
+    package = {"kind": "brander-template", "format": 1, "name": template.get("name", "T"),
+               "template": template,
+               "assets": {i: base64.b64encode(data).decode("ascii") for i, data in assets.items()},
+               **extra}
+    path = tmp_path / name
+    path.write_text(json.dumps(package))
+    return str(path)
+
+
+def png_bytes(color):
+    import io
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (50, 50), color).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+LOGO_FULL = {"type": "image", "asset": "logo", "box": {"x": 0, "y": 0, "w": 1, "h": 1}}
+
+
+def test_preview_renders_a_package_with_its_embedded_assets(tmp_path, capsys):
+    package = write_package(tmp_path, tpl(LOGO_FULL), {"logo": png_bytes("red")})
+    values = tmp_path / "v.json"
+    values.write_text("{}")
+    out = str(tmp_path / "p.png")
+    assert main(["preview", package, str(values), "-o", out]) == 0, capsys.readouterr().err
+    with Image.open(out) as img:
+        assert img.size == (400, 800)
+        assert img.getpixel((200, 400)) == (255, 0, 0)
+
+
+def test_the_shipped_example_previews_from_a_package(tmp_path, capsys):
+    """The exact case the package could not open: brander-basic, packaged."""
+    import os
+
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(here, "examples", "brander-basic.json")) as handle:
+        template = json.load(handle)
+    package = write_package(tmp_path, template, {})
+    out = str(tmp_path / "p.png")
+    code = main(["preview", package, os.path.join(here, "examples", "sample-device.json"),
+                 "-o", out, "--strict"])
+    err = capsys.readouterr().err
+    assert code == 0, err
+    assert "schema_version" not in err
+    with Image.open(out) as img:
+        assert img.size == (template["canvas"]["width"], template["canvas"]["height"])
+
+
+def test_an_assets_folder_overrides_the_packages_copy(tmp_path):
+    art = tmp_path / "art"
+    art.mkdir()
+    Image.new("RGB", (50, 50), "blue").save(art / "logo.png")
+    package = write_package(tmp_path, tpl(LOGO_FULL), {"logo": png_bytes("red")})
+    values = tmp_path / "v.json"
+    values.write_text("{}")
+    out = str(tmp_path / "p.png")
+    assert main(["preview", package, str(values), "-o", out, "--assets", str(art)]) == 0
+    with Image.open(out) as img:
+        assert img.getpixel((200, 400)) == (0, 0, 255)
+
+
+def test_a_package_stress_run_uses_the_embedded_assets(tmp_path, capsys):
+    package = write_package(tmp_path, tpl(LOGO_FULL, text_layer("{{device_name}}")),
+                            {"logo": png_bytes("red")})
+    values = tmp_path / "v.json"
+    values.write_text(json.dumps({"device_name": "Front Desk"}))
+    out = str(tmp_path / "p.png")
+    main(["preview", package, str(values), "-o", out, "--stress"])
+    assert "error" not in capsys.readouterr().err
+    with Image.open(tmp_path / "p-empty.png") as img:
+        assert img.getpixel((200, 250)) == (255, 0, 0)
+
+
+def test_a_package_asset_that_is_not_base64_exits_1(tmp_path, capsys):
+    path = tmp_path / "bad.brander.json"
+    path.write_text(json.dumps({"kind": "brander-template", "format": 1, "template": tpl(LOGO_FULL),
+                                "assets": {"logo": "not base64!"}}))
+    values = tmp_path / "v.json"
+    values.write_text("{}")
+    out = tmp_path / "p.png"
+    assert main(["preview", str(path), str(values), "-o", str(out)]) == 1
+    assert "'logo'" in capsys.readouterr().err
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("kind", ["wallrender-set", "something-else", ""])
+def test_other_json_with_a_kind_is_not_a_template_or_package(tmp_path, capsys, kind):
+    path = tmp_path / "other.json"
+    path.write_text(json.dumps({"kind": kind, **tpl(text_layer("Hi"))}))
+    values = tmp_path / "v.json"
+    values.write_text("{}")
+    out = tmp_path / "p.png"
+    assert main(["preview", str(path), str(values), "-o", str(out)]) == 1
+    err = capsys.readouterr().err
+    assert "not a template or package" in err
+    assert "schema_version" not in err
+    assert not out.exists()
+
+
+def test_a_package_of_an_unknown_format_is_refused_plainly(tmp_path, capsys):
+    path = write_package(tmp_path, tpl(text_layer("Hi")), {}, format=2)
+    values = tmp_path / "v.json"
+    values.write_text("{}")
+    assert main(["preview", path, str(values), "-o", str(tmp_path / "p.png")]) == 1
+    assert "format 2" in capsys.readouterr().err

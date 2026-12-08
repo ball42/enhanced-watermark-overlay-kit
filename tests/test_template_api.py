@@ -665,6 +665,22 @@ def test_every_package_the_export_lets_through_opens(client, app):
     assert opened.get_json()["assets"] == ["photo"]
 
 
+def test_the_exported_package_previews_through_wallrender(client, tmp_path):
+    """What Download for JAWA writes is what `wallrender preview` reads."""
+    from wallrender.cli import main as wallrender_main
+    upload(client, "logo.png")
+    resp = client.post("/api/template/package", json={"template": logo_template()})
+    assert resp.status_code == 200
+    package = tmp_path / "ward-ipads.brander.json"
+    package.write_bytes(resp.data)
+    values = tmp_path / "device.json"
+    values.write_text(json.dumps({"device_name": "Front Desk"}))
+    out = tmp_path / "check.png"
+    assert wallrender_main(["preview", str(package), str(values), "-o", str(out)]) == 0
+    with Image.open(out) as img:
+        assert img.size == (300, 600)
+
+
 # An upload's id comes from its file name, which the person never sees as a
 # field: accented letters fold to their base letter, and a name with no usable
 # letters gets the next free asset-N, so the "Asset ids use..." error is only
