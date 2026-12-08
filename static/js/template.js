@@ -3782,11 +3782,11 @@
         sayStatus('Not downloaded: EWOK could not render the PNG. Try again after the next preview.');
       }
     });
+    // An untouched new template has nothing to lose, so New and Open need no confirm.
+    const untouched = () => !state.set && JSON.stringify(state.template) === JSON.stringify(newTemplate());
+    const REPLACE_CONFIRM = 'Start a new template? The current design is not saved unless you downloaded it.';
     $('#newTemplate').addEventListener('click', () => {
-      // An untouched new template has nothing to lose, so it needs no confirm.
-      const untouched = !state.set && JSON.stringify(state.template) === JSON.stringify(newTemplate());
-      if (!untouched
-        && !confirm('Start a new template? The current design is not saved unless you downloaded it.')) return;
+      if (!untouched() && !confirm(REPLACE_CONFIRM)) return;
       loadTemplate(newTemplate());
       dirty = false;
       ioStatus('Started a new template.');
@@ -3795,6 +3795,9 @@
       const file = e.target.files[0];
       e.target.value = '';
       if (!file) return;
+      // Asked before anything is posted, so Cancel changes nothing: not the
+      // form, the draft or the asset library.
+      if (!untouched() && !confirm(REPLACE_CONFIRM)) return;
       let body;
       try {
         const sent = await postImport(file);

@@ -9,6 +9,17 @@ from tests.browser.test_template_asset_delete import open_designer, uses_logo
 from tests.browser.test_template_asset_replace import png, served_color
 
 
+def on_library_question(page, answer):
+    """Answer the library question; the designer's edited design is let go
+    (Open asks first, since it replaces what the form shows)."""
+    def handle(dialog):
+        if dialog.message.startswith("Start a new template?"):
+            dialog.accept()
+        else:
+            answer(dialog)
+    page.on("dialog", handle)
+
+
 def open_package(page):
     package = {"kind": "brander-template", "format": 1, "name": "Theirs", "template": uses_logo(),
                "assets": {"logo": base64.b64encode(png((0, 0, 255))).decode()}}
@@ -26,7 +37,7 @@ def test_cancel_keeps_the_library_logo_byte_for_byte(page):
     open_designer(page, uses_logo())
     before = page.request.get("/api/template/assets/logo").body()
     messages = []
-    page.once("dialog", lambda d: (messages.append(d.message), d.dismiss()))
+    on_library_question(page, lambda d: (messages.append(d.message), d.dismiss()))
     open_package(page)
     status_starts(page, "Opened theirs.brander.json.")
     assert messages == [
@@ -39,7 +50,7 @@ def test_cancel_keeps_the_library_logo_byte_for_byte(page):
 def test_ok_replaces_and_undo_puts_the_library_logo_back(page):
     open_designer(page, uses_logo())
     before = page.request.get("/api/template/assets/logo").body()
-    page.once("dialog", lambda d: d.accept())
+    on_library_question(page, lambda d: d.accept())
     open_package(page)
     status_starts(page, "Opened theirs.brander.json.")
     assert "Replaced library assets: logo (the old copies stay in the trash for a day)." \
@@ -54,7 +65,7 @@ def test_ok_replaces_and_undo_puts_the_library_logo_back(page):
 def test_the_undo_fits_a_phone(page):
     page.set_viewport_size({"width": 390, "height": 844})
     open_designer(page, uses_logo())
-    page.once("dialog", lambda d: d.accept())
+    on_library_question(page, lambda d: d.accept())
     open_package(page)
     status_starts(page, "Opened theirs.brander.json.")
     assert page.evaluate("document.documentElement.scrollWidth") == 390
