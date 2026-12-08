@@ -11,6 +11,8 @@ were warnings (device warnings included).
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import io
 import json
 import os
@@ -50,6 +52,56 @@ def folder_assets(folder: str):
 def _load_json(path: str):
     with open(path, encoding="utf-8") as handle:
         return json.load(handle)
+
+
+# The one-file package EWOK's "Download for JAWA" writes and JAWA's template
+# store keeps: the template plus its assets as base64.
+PACKAGE_KIND = "brander-template"
+PACKAGE_FORMAT = 1
+
+
+def _unpack(path: str, loaded):
+    """(template, {asset id: bytes}) from what `preview` was given: a bare
+    template (no assets of its own) or a .brander.json package. Raises
+    ValueError, with a plain message, for anything else with a "kind"."""
+    if not (isinstance(loaded, dict) and "kind" in loaded):
+        return loaded, {}
+    if loaded["kind"] != PACKAGE_KIND:
+        hint = " (a template set: use `wallrender set preview`)" if loaded["kind"] == KIND else ""
+        raise ValueError(f"{path}: not a template or package: kind {loaded['kind']!r}{hint}")
+    if loaded.get("format") != PACKAGE_FORMAT:
+        raise ValueError(f"{path}: package format {loaded.get('format')!r} is not one this "
+                         f"wallrender reads (it reads format {PACKAGE_FORMAT})")
+    encoded = loaded.get("assets", {})
+    if not isinstance(encoded, dict):
+        raise ValueError(f"{path}: the package's assets are not an object of id: base64")
+    assets = {}
+    for asset_id, data in encoded.items():
+        try:
+            assets[str(asset_id)] = base64.b64decode(data, validate=True)
+        except (binascii.Error, TypeError, ValueError):
+            raise ValueError(f"{path}: package asset {asset_id!r} is not valid base64") from None
+    return loaded.get("template"), assets
+
+
+def _resolver(template_path: str, folder, embedded: dict):
+    """--assets first, then the package's own copies, then the template's
+    folder (a bare template has no copies of its own)."""
+    if not folder:
+        folder = None if embedded else os.path.dirname(os.path.abspath(template_path))
+    from_folder = folder_assets(folder) if folder else None
+
+    def resolve(asset_id: str) -> bytes:
+        if from_folder:
+            try:
+                return from_folder(asset_id)
+            except KeyError:
+                pass
+        if asset_id in embedded:
+            return embedded[asset_id]
+        raise KeyError(asset_id)
+
+    return resolve
 
 
 LAYER_REF = re.compile(r"\blayer (\d+)")
@@ -170,8 +222,13 @@ def preview(args: argparse.Namespace) -> int:
         except (OSError, ValueError) as err:
             print(f"error: {path}: {err}", file=sys.stderr)
             return 1
-    template, values = loaded
-    assets = folder_assets(args.assets or os.path.dirname(os.path.abspath(args.template)))
+    try:
+        template, embedded = _unpack(args.template, loaded[0])
+    except ValueError as err:
+        print(f"error: {err}", file=sys.stderr)
+        return 1
+    values = loaded[1]
+    assets = _resolver(args.template, args.assets, embedded)
     try:
         image, warnings = render_with_lint(template, values, assets)
     except TemplateError as err:
@@ -361,10 +418,11 @@ def main(argv: list[str] | None = None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
     p = commands.add_parser("preview", help="render a template with sample values")
-    p.add_argument("template", help="template JSON")
+    p.add_argument("template", help="template JSON, or a .brander.json package (its assets inside)")
     p.add_argument("values", help="sample device values JSON")
     p.add_argument("-o", "--output", required=True, help="PNG to write")
-    p.add_argument("--assets", help="folder of <id>.png/.jpg assets (default: the template's folder)")
+    p.add_argument("--assets", help="folder of <id>.png/.jpg assets (default: the template's folder; "
+                                    "for a package, its own assets, which this folder overrides)")
     p.add_argument("--stress", action="store_true",
                    help="also render OUT-long, OUT-empty and one OUT-role-<key> per role variant: "
                         "every variable long, then empty, then each role")
