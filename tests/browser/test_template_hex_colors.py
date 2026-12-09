@@ -21,7 +21,7 @@ def ready(page):
 
 def hex_of(page, swatch):
     """The hex text field paired with a swatch."""
-    return page.locator(f"{swatch} + input.tpl-hex")
+    return page.locator(f"{swatch} + input.color-hex")
 
 
 def sent_background(request):
@@ -47,7 +47,7 @@ def test_every_colour_field_shows_its_hex(page):
     page.check("#rolesOn")
     page.locator("#variantList select").first.select_option("color")
     variant = page.locator("#variantList input[type='color']").first
-    pair = page.locator("#variantList input[type='color'] + input.tpl-hex").first
+    pair = page.locator("#variantList input[type='color'] + input.color-hex").first
     assert pair.is_visible()
     assert pair.input_value() == variant.evaluate("e => e.value.toUpperCase()")
 
@@ -61,7 +61,7 @@ def test_typing_a_hex_sets_the_swatch_and_the_next_preview(page):
                              and sent_background(r).get("color") == "#336699"):
         field.type("#336699")
     assert page.input_value("#bgColor") == "#336699"
-    assert page.locator("#bgColorRow .tpl-hex-error").inner_text() == ""
+    assert page.locator("#bgColorRow .color-hex-error").inner_text() == ""
     assert field.get_attribute("aria-invalid") != "true"
 
 
@@ -92,13 +92,13 @@ def test_a_bad_entry_says_what_is_wrong_and_keeps_the_colour(page, typed, words)
     field = hex_of(page, "#bgColor")
     field.fill(typed)
     field.press("Enter")
-    error = page.locator("#bgColorRow .tpl-hex-error")
+    error = page.locator("#bgColorRow .color-hex-error")
     assert words in error.inner_text()
     assert "#0B2545" in error.inner_text()  # what the template still uses
     assert field.get_attribute("aria-invalid") == "true"
     assert error.get_attribute("id") in field.get_attribute("aria-describedby")
     assert page.input_value("#bgColor") == "#0b2545"
-    assert "Error" in page.evaluate("getComputedStyle(document.querySelector('#bgColorRow .tpl-hex-error'), '::before').content")
+    assert error.inner_text().startswith("Error:")  # said in words, read aloud too
 
     field.fill("#336699")
     assert error.inner_text() == ""
@@ -150,7 +150,7 @@ def test_the_hex_and_its_error_pass_axe_in_both_themes(page, dark):
     field.press("Enter")
     page.add_script_tag(content=AXE)
     result = page.evaluate("""() => axe.run(
-      { include: [...document.querySelectorAll('.tpl-color-field')].filter((e) => e.offsetParent) },
+      { include: [...document.querySelectorAll('.color-field')].filter((e) => e.offsetParent) },
       { runOnly: ['wcag2a', 'wcag2aa'] })""")
     assert [(v["id"], [n["target"] for n in v["nodes"]]) for v in result["violations"]] == []
 

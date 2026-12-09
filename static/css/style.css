@@ -300,8 +300,9 @@ body {
   cursor: pointer;
 }
 
-/* A colour field: the swatch, its hex as text (typeable), and what is wrong
-   with a bad entry. The hex is what a colour-blind user reads. */
+/* A colour field (static/js/hex-field.js, on both pages): the swatch, its
+   hex as text (typeable), and what is wrong with a bad entry. The hex is what
+   a colour-blind user reads. */
 .color-input {
   display: flex;
   gap: var(--space-xs);
@@ -313,7 +314,7 @@ body {
   flex: 0 0 44px;
   width: 44px;
   height: auto;
-  min-height: 36px;
+  min-height: 38px;
   margin: 0;
   padding: 2px;
   border: 1px solid var(--color-border);
@@ -337,6 +338,7 @@ body {
   color: var(--color-text);
   font-family: var(--font-mono);
   font-size: 0.875rem;
+  font-weight: 400;
   letter-spacing: 0.02em;
 }
 
@@ -357,15 +359,33 @@ body {
   margin-top: var(--space-xs);
   color: var(--color-error);
   font-size: 0.8rem;
+  font-weight: 600;
 }
 
+/* Kept in the layout while empty, so its live region is heard when it fills. */
 .color-field .color-hex-error:empty {
-  display: none;
+  margin: 0;
+}
+
+/* The Watermark section's and each overlay row's selects and boxes (and the
+   overlay's own text) look like the fields above (.control-group), sized by
+   their own row. */
+.setting-group :where(select, input[type="text"], input[type="number"]):not(.color-hex),
+.text-overlay-header .overlay-text {
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: 0.875rem;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
 .control-group input:focus,
 .control-group select:focus,
-.control-group textarea:focus {
+.control-group textarea:focus,
+.setting-group :where(select, input[type="text"], input[type="number"]):not(.color-hex):focus,
+.text-overlay-header .overlay-text:focus {
   outline: none;
   border-color: var(--color-primary);
   box-shadow: 0 0 0 3px var(--color-primary-ring);
@@ -594,8 +614,10 @@ body {
   gap: var(--space-xs);
 }
 
-.position-inputs input {
-  width: 60px;
+.position-inputs .overlay-x,
+.position-inputs .overlay-y {
+  /* "100%" or "1920" whole, with the field's own padding */
+  width: calc(5ch + 2 * var(--space-md) + 2px);
 }
 
 .strength-control {
@@ -655,7 +677,7 @@ body {
 .size-mode-btn {
   padding: 6px 10px;
   border: 1px solid var(--color-border);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
   background: var(--color-bg);
   cursor: pointer;
   font-size: 0.75rem;
@@ -665,7 +687,8 @@ body {
 }
 
 .size-input-group .overlay-size {
-  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  width: 6em;
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
 }
 
 /* ── Rotation Presets ─────────────────────── */
