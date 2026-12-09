@@ -13,6 +13,14 @@ from wallrender import sets as wsets
 
 WIDTHS = [1280, 390]
 
+# How long a wait on a render may take. Each edit here renders two large
+# canvases (iPad 2732×2732 on the stage, iPhone 1290×2796 beside it), CPU
+# bound on the server. Alone that is about a second; with two full suites
+# and other work on the machine it passed Playwright's 30 s default. Each
+# wait still ends as soon as the page shows the render, so this only sets
+# how long a real failure takes to report.
+RENDER_WAIT_MS = 120_000
+
 
 @pytest.fixture(params=WIDTHS, ids=lambda w: f"{w}px")
 def designer(page, request):
@@ -29,8 +37,9 @@ def draft(page):
 def add_ipad(page):
     page.click("#addCanvas summary")
     page.click("#addCanvasMenu button:has-text('iPad (square)')")
-    page.wait_for_selector("#frames .tpl-frame[data-canvas='iphone'] img:not(.is-waiting)")
-    page.wait_for_function("document.querySelector('#previewStatus').textContent.startsWith('Rendered 2732×2732')")
+    page.wait_for_selector("#frames .tpl-frame[data-canvas='iphone'] img:not(.is-waiting)", timeout=RENDER_WAIT_MS)
+    page.wait_for_function("document.querySelector('#previewStatus').textContent.startsWith('Rendered 2732×2732')",
+                           timeout=RENDER_WAIT_MS)
 
 
 def drag(page, index, dy):
@@ -70,7 +79,7 @@ def test_the_name_text_is_edited_once_and_both_canvases_update(designer):
     page.wait_for_function(
         "document.querySelector('#previewImage').alt.includes('Front Desk iPhone at the desk')"
         " && document.querySelector(\"#frames .tpl-frame[data-canvas='iphone'] img\").alt"
-        ".includes('Front Desk iPhone at the desk')")
+        ".includes('Front Desk iPhone at the desk')", timeout=RENDER_WAIT_MS)
 
 
 def test_a_qr_moved_on_the_ipad_only_gets_an_ipad_position_and_relinks(designer):

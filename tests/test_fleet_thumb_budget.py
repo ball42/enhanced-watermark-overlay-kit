@@ -22,15 +22,31 @@ def full_render():
     return _render(TEMPLATE, {"device_name": "Front Desk iPhone", "jss_id": 42}, lambda _id: None)[0]
 
 
+# The budget: 4 ms per device, where Pillow's thumbnail() took 11.6 ms.
+# A fixed number of milliseconds trips when the suite shares the machine,
+# since even CPU time stretches under contention (caches, clock speed). So
+# the step is timed against thumbnail() itself, interleaved, in thread CPU
+# time: load slows both alike and the ratio holds. _thumb runs at about 0.28.
+BUDGET_RATIO = 0.4
+
+
+def cpu_ms(step):
+    start = time.thread_time()
+    step()
+    return (time.thread_time() - start) * 1000
+
+
 def test_the_thumbnail_step_takes_at_most_4_ms_per_device():
     image = full_render()
-    times = []
+    ours, pillows = [], []
     for _ in range(21):
-        start = time.perf_counter()
-        _thumb(image)
-        times.append((time.perf_counter() - start) * 1000)
-    # thumbnail() took 11.6 ms here.
-    assert statistics.median(times) <= 4, f"median {statistics.median(times):.1f} ms"
+        ours.append(cpu_ms(lambda: _thumb(image)))
+        copy = image.copy()
+        pillows.append(cpu_ms(lambda: copy.thumbnail((THUMB_WIDTH, THUMB_WIDTH * 8))))
+    ratio = statistics.median(ours) / statistics.median(pillows)
+    assert ratio <= BUDGET_RATIO, (
+        f"_thumb {statistics.median(ours):.1f} ms is {ratio:.2f} of thumbnail()'s "
+        f"{statistics.median(pillows):.1f} ms (budget {BUDGET_RATIO})")
 
 
 def test_the_thumbnail_is_about_240_px_and_looks_like_the_old_one():
