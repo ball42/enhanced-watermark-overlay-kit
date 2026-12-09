@@ -83,13 +83,13 @@ def test_ctrl_z_in_the_text_field_undoes_only_the_typing(designer):
 
 def test_a_role_name_keeps_its_spelling_after_undo_and_reload(designer):
     page = designer
-    roles = "document.querySelectorAll('#variantList input[type=text]:not(.tpl-hex)').length"
+    roles = "document.querySelectorAll('#variantList input[type=text]:not(.color-hex)').length"
     title = "#variantList > li:first-child h3"
     page.click("#rolesSection > summary")  # the Roles section starts collapsed
     page.check("#rolesOn")
     page.click("#addVariant")
     page.wait_for_function(f"{roles} === 1")
-    role = page.locator("#variantList input[type=text]:not(.tpl-hex)").first
+    role = page.locator("#variantList input[type=text]:not(.color-hex)").first
     role.fill("Video Conferencing")
     role.dispatch_event("change")
     page.wait_for_function(f"document.querySelector('{title}').textContent === 'Role: Video Conferencing'")
@@ -101,7 +101,7 @@ def test_a_role_name_keeps_its_spelling_after_undo_and_reload(designer):
     page.click("#undoButton")
     page.wait_for_function(f"{roles} === 1")
     assert page.inner_text(title) == "Role: Video Conferencing"
-    assert page.locator("#variantList input[type=text]:not(.tpl-hex)").first.input_value() == "Video Conferencing"
+    assert page.locator("#variantList input[type=text]:not(.color-hex)").first.input_value() == "Video Conferencing"
 
     page.reload()
     page.wait_for_selector("#previewImage:not([hidden])")

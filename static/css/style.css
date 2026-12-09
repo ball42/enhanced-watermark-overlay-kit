@@ -300,8 +300,9 @@ body {
   cursor: pointer;
 }
 
-/* A colour field: the swatch, its hex as text (typeable), and what is wrong
-   with a bad entry. The hex is what a colour-blind user reads. */
+/* A colour field (static/js/hex-field.js, on both pages): the swatch, its
+   hex as text (typeable), and what is wrong with a bad entry. The hex is what
+   a colour-blind user reads. */
 .color-input {
   display: flex;
   gap: var(--space-xs);
@@ -313,7 +314,7 @@ body {
   flex: 0 0 44px;
   width: 44px;
   height: auto;
-  min-height: 36px;
+  min-height: 38px;
   margin: 0;
   padding: 2px;
   border: 1px solid var(--color-border);
@@ -337,6 +338,7 @@ body {
   color: var(--color-text);
   font-family: var(--font-mono);
   font-size: 0.875rem;
+  font-weight: 400;
   letter-spacing: 0.02em;
 }
 
@@ -357,10 +359,12 @@ body {
   margin-top: var(--space-xs);
   color: var(--color-error);
   font-size: 0.8rem;
+  font-weight: 600;
 }
 
+/* Kept in the layout while empty, so its live region is heard when it fills. */
 .color-field .color-hex-error:empty {
-  display: none;
+  margin: 0;
 }
 
 .control-group input:focus,
