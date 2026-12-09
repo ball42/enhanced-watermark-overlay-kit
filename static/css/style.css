@@ -326,8 +326,8 @@ body {
 .color-input .color-hex,
 .control-group .color-input .color-hex {
   flex: 1 1 auto;
-  /* a whole 6-digit hex, even in a narrow column */
-  min-width: calc(7ch + 2 * var(--space-sm) + 2px);
+  /* a whole hex, even in a narrow column: # and 8 digits with an alpha */
+  min-width: calc(9ch + 2 * var(--space-sm) + 2px);
   max-width: 9em;
   width: auto;
   margin: 0;
@@ -360,6 +360,19 @@ body {
   color: var(--color-error);
   font-size: 0.8rem;
   font-weight: 600;
+}
+
+/* The opacity of a colour with an alpha, in words. */
+.color-field .color-hex-note {
+  display: block;
+  max-width: 22em;
+  margin-top: var(--space-xs);
+  color: var(--color-text-muted);
+  font-size: 0.8rem;
+}
+
+.color-field .color-hex-note:empty {
+  display: none;
 }
 
 /* Kept in the layout while empty, so its live region is heard when it fills. */
