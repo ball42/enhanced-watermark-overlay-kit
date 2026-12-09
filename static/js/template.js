@@ -58,8 +58,9 @@
 
   // ── Colour fields: the swatch and its hex, kept in step ──
   // hex-field.js, shared with the photo editor. Code that sets a swatch goes
-  // through setSwatch(), so the text always matches.
-  const { attachHex, setSwatch } = window.EwokHex;
+  // through setSwatch(), so the text always matches; code that reads one uses
+  // colorOf(), so a #RRGGBBAA colour keeps its alpha.
+  const { attachHex, setSwatch, colorOf } = window.EwokHex;
 
   // ── Preview ────────────────────────────────────────
 
@@ -838,14 +839,14 @@
         $('#bgColorRow').hidden = kind !== 'color';
         $('#bgAssetRow').hidden = kind !== 'asset';
         setEditedBackground(kind === 'same' ? null : kind === 'color'
-          ? { color: $('#bgColor').value.toUpperCase() }
+          ? { color: colorOf($('#bgColor')) }
           : { asset: $('#bgAsset').value });
         if (kind === 'asset' && !$('#bgAsset').value) return;
         schedulePreview();
       });
     });
     $('#bgColor').addEventListener('input', (e) => {
-      setEditedBackground({ color: e.target.value.toUpperCase() });
+      setEditedBackground({ color: colorOf(e.target) });
       schedulePreview();
     });
     $('#bgAsset').addEventListener('change', (e) => {
@@ -1506,7 +1507,7 @@
           else if (input.dataset.optional !== undefined) delete layer[key];
           else return;
         } else if (input.type === 'color') {
-          layer[key] = input.value.toUpperCase();
+          layer[key] = colorOf(input);
         } else if (key === 'weight' && input.value === PROP_DEFAULTS.weight) {
           // Regular is the default: leave it out, so older wallrender renders it the same.
           delete layer[key];
@@ -2380,9 +2381,9 @@
     asset.setAttribute('aria-label', `${title} background image`);
     const b = variant.background || {};
     bg.value = b.asset !== undefined ? 'asset' : b.color ? 'color' : '';
-    color.value = (b.color || '#0b2545').slice(0, 7).toLowerCase();
     setAssetSelect(asset, b.asset || '');
-    const colorField = attachHex(color, `${title} background color`);
+    const colorField = attachHex(color, `${title} background color`, { alpha: true });
+    setSwatch(color, b.color || '#0b2545');
     const showBg = () => {
       colorField.hidden = bg.value !== 'color';
       asset.hidden = bg.value !== 'asset';
@@ -2390,7 +2391,7 @@
     showBg();
     const applyBg = () => {
       showBg();
-      if (bg.value === 'color') variant.background = { color: color.value.toUpperCase() };
+      if (bg.value === 'color') variant.background = { color: colorOf(color) };
       else if (bg.value === 'asset' && asset.value) variant.background = { asset: asset.value };
       else delete variant.background;
       onChange();
@@ -4413,7 +4414,7 @@
   // ── Start ──────────────────────────────────────────
 
   function init() {
-    $$('input[type="color"][data-hex-name]').forEach((swatch) => attachHex(swatch, swatch.dataset.hexName));
+    $$('input[type="color"][data-hex-name]').forEach((swatch) => attachHex(swatch, swatch.dataset.hexName, { alpha: true }));
     bindCanvas();
     bindAssets();
     bindLayerButtons();

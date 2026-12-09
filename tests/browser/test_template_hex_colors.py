@@ -85,7 +85,7 @@ def test_a_short_hex_is_spelled_out_when_committed(page):
     ("#33669", "5 hex digits"),
     ("#GG0000", "\"G\" is not a hex digit"),
     ("", "Type a color"),
-    ("#33669900", "8 hex digits"),
+    ("#3366990", "7 hex digits"),
 ])
 def test_a_bad_entry_says_what_is_wrong_and_keeps_the_colour(page, typed, words):
     ready(page)
