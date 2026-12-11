@@ -192,8 +192,10 @@
         writeLists(list, removed, new Set(letGo.map((d) => d.id)));
         break;
       } catch (err) {
-        const out = removed.pop() || (list.length > least ? list.pop() : null);
+        const last = list.filter((d) => d.id !== draftId).pop(); // never the design on screen
+        const out = removed.pop() || (list.length > least && last);
         if (!out) return; // storage blocked, or full of other things: the tab still works
+        if (list.includes(out)) list.splice(list.indexOf(out), 1);
         letGo.push(out);
         try {
           localStorage.removeItem(draftKey(out.id));
@@ -256,8 +258,10 @@
     dropForGood(readRemoved().filter(past).map((d) => d.id));
   }
 
-  // Off the list first, then the design itself.
-  function dropForGood(ids) {
+  // Off the list first, then the design itself: only those still removed, since
+  // another tab may have restored one while this tab asked.
+  function dropForGood(wanted) {
+    const ids = wanted.filter(isRemoved);
     if (!ids.length) return true;
     try {
       writeLists(readDraftList(), readRemoved().filter((d) => !ids.includes(d.id)));
@@ -359,9 +363,10 @@
       if (e.key === DRAFTS_KEY || e.key === REMOVED_KEY) {
         if ($('#recentDialog').open) drawRecent();
         const was = parseJson(e.oldValue);
-        if (e.key === REMOVED_KEY && draftId && isRemoved(draftId)
-          && !(Array.isArray(was) && was.some((d) => d && d.id === draftId))) {
-          ioStatus('This design was removed in another tab. Your next edit puts it back.');
+        const gone = e.key === REMOVED_KEY && draftId && readRemoved().find((d) => d.id === draftId);
+        if (gone && !(Array.isArray(was) && was.some((d) => d && d.id === draftId))) {
+          ioStatus(gone.full ? 'Ten newer designs took this one\'s place in Recent templates. Your next edit puts it back.'
+            : 'This design was removed in another tab. Your next edit puts it back.');
         }
         return;
       }
@@ -1386,6 +1391,8 @@
           assetStatus(`Upload failed: ${body.error}`);
           return;
         }
+        // Known at once, so a second upload of the same id asks before the library has reloaded.
+        state.assets = [...state.assets.filter((a) => a.id !== body.id), body];
         assetStatus(replacing ? `Replaced asset ${body.id}.` : `Uploaded asset ${body.id}.`);
         await loadAssets();
         if (replacing) schedulePreview();
@@ -4724,6 +4731,11 @@
     const d = readRemoved().find((r) => r.id === id);
     if (!d) { drawRecent(); return; }
     if (!confirm(`Delete ${draftName(d)} forever? It can't be brought back.`)) return;
+    if (!isRemoved(id) && readDraftList().some((r) => r.id === id)) {
+      recentSay(`Not deleted: ${draftName(d)} was restored in another tab.`);
+      drawRecent();
+      return;
+    }
     recentSay(dropForGood([id]) ? `Deleted ${draftName(d)} forever.` : `Not deleted: ${NOT_KEPT}`);
     drawRecent();
   }

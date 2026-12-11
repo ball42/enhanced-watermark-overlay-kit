@@ -222,5 +222,17 @@ def test_a_thumbnail_left_by_an_earlier_version_goes_too(client):
     assert thumbs() == [os.path.basename(half_made)]
 
 
+def test_a_disk_that_fills_during_a_replace_keeps_the_old_asset(client):
+    upload(client, "logo.png", size=(10, 10))
+    old = served(client)
+    with mock.patch.object(template_api.os, "replace", side_effect=OSError("disk full")), \
+            mock.patch.object(template_api, "_to_trash", side_effect=OSError("disk full")):
+        with pytest.raises(OSError):
+            upload(client, "logo.png", size=(20, 20))
+    assert served(client) == old
+    assert library(client) == ["logo"]
+    assert [n for n in os.listdir(config.TEMPLATE_ASSETS_FOLDER) if n.endswith(".part")] == []
+
+
 def test_the_trash_keeps_things_for_30_days():
     assert template_api.TRASH_DAYS == 30

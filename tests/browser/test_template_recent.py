@@ -337,6 +337,52 @@ def test_full_storage_lets_go_of_removed_designs_first_and_says_so(page):
     assert "Older" in page.inner_text("#ioStatus")
 
 
+def test_full_storage_never_lets_go_of_the_design_on_screen(page):
+    seed(page, ["Lobby", "Library", "Science", "Two sizes"])
+    open_designer(page)
+    open_recent(page)
+    page.click('[aria-label="Open Two sizes"]')
+    page.click("#addCanvas > summary")
+    page.click("#addCanvasMenu button >> nth=0")
+    page.wait_for_selector("#canvasPicks button")
+    settled(page)
+    # The oldest by its last edit, then no room for one more character.
+    page.evaluate("""() => {
+      const list = JSON.parse(localStorage.getItem('ewok-drafts'));
+      list.push(list.shift());
+      localStorage.setItem('ewok-drafts', JSON.stringify(list));
+      const size = () => Object.keys(localStorage).reduce((n, k) => n + localStorage[k].length, 0);
+      const set = Storage.prototype.setItem;
+      const limit = size() - 100;
+      Storage.prototype.setItem = function (k, v) {
+        if (this === localStorage && size() - (this.getItem(k) || '').length + v.length > limit) {
+          throw new DOMException('full', 'QuotaExceededError');
+        }
+        set.call(this, k, v);
+      }; }""")
+    page.click("#canvasPicks button[aria-pressed=false]")  # a save that is not an edit
+    page.wait_for_timeout(200)
+    assert "Two sizes" in [d["name"] for d in page.evaluate(LIST)]
+    assert kept(page, "d3") is not None
+
+
+def test_delete_forever_leaves_a_design_another_tab_restored_meanwhile(page):
+    seed(page, ["Lobby"], removed=[("Old", 3)])
+    open_designer(page)
+    open_recent(page)
+    page.click("#recentRemoved > summary")
+    # While this tab asks, another tab restores it.
+    page.evaluate("""() => { window.confirm = () => {
+      const [{ removedAt, ...d }] = JSON.parse(localStorage.getItem('ewok-drafts-removed'));
+      localStorage.removeItem('ewok-drafts-removed');
+      localStorage.setItem('ewok-drafts', JSON.stringify([...JSON.parse(localStorage.getItem('ewok-drafts')), d]));
+      return true; }; }""")
+    page.click('[aria-label="Delete Old forever"]')
+    assert kept(page, "g0") is not None
+    assert names(page) == ["Lobby", "Old"]
+    assert page.inner_text("#recentStatus") == "Not deleted: Old was restored in another tab."
+
+
 # ── Looks and reach ────────────────────────────────────
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

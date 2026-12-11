@@ -7,6 +7,7 @@ asset ids follow wallrender's pattern, and only PNG and JPEG are kept.
 """
 
 import base64
+import functools
 import hashlib
 import io
 import json
@@ -14,6 +15,7 @@ import math
 import os
 import re
 import shutil
+import threading
 import time
 import unicodedata
 import zipfile
@@ -68,6 +70,18 @@ TRASHED_NAME = re.compile(
 # 2000 px logo again. Keyed by a digest of the file's bytes, so a replaced
 # asset is never drawn stale.
 ASSET_CACHE = AssetCache()
+# Held while an asset goes in or out of the library, so a restore never lands
+# on an upload of the same id made a moment before.
+LIBRARY = threading.Lock()
+
+
+def _library_change(view):
+    """Run a view while holding LIBRARY."""
+    @functools.wraps(view)
+    def held(*args, **kwargs):
+        with LIBRARY:
+            return view(*args, **kwargs)
+    return held
 
 
 def _folder():
@@ -732,14 +746,23 @@ def _store_asset(asset_id, data):
         return None, checked
     fmt, width, height = checked
     info = {"id": asset_id, "width": width, "height": height}
-    old = _asset_path(asset_id)
-    if old and _same_bytes(old, data):
-        return info, None
-    _empty_trash()
-    if old:
-        _to_trash(old, _replaced())
-    with open(os.path.join(_folder(), f"{asset_id}.{FORMATS[fmt]}"), "wb") as handle:
-        handle.write(data)
+    path = os.path.join(_folder(), f"{asset_id}.{FORMATS[fmt]}")
+    with LIBRARY:
+        old = _asset_path(asset_id)
+        if old and _same_bytes(old, data):
+            return info, None
+        _empty_trash()
+        # Whole on disk before the old one moves, so a full disk loses neither.
+        partial = f"{path}.part"
+        try:
+            with open(partial, "wb") as handle:
+                handle.write(data)
+            if old:
+                _to_trash(old, _replaced())
+            os.replace(partial, path)
+        finally:
+            if os.path.exists(partial):
+                os.remove(partial)
     return info, None
 
 
@@ -815,6 +838,7 @@ def serve_thumb(asset_id):
 
 
 @template_bp.route("/assets/<asset_id>", methods=["DELETE"])
+@_library_change
 def delete_asset(asset_id):
     path = _asset_path(asset_id)
     if not path:
@@ -825,6 +849,7 @@ def delete_asset(asset_id):
 
 
 @template_bp.route("/assets/<asset_id>/restore", methods=["POST"])
+@_library_change
 def restore_asset(asset_id):
     """Move an asset back from the trash. By default that is the copy a
     replace pushed out (the library's own version from before), else the
@@ -899,6 +924,7 @@ def serve_trash_thumb(slot, name):
 
 
 @template_bp.route("/trash/<slot>/<name>/restore", methods=["POST"])
+@_library_change
 def restore_copy(slot, name):
     """Put one copy back in the library. When its id is in use, ?swap=yes
     moves the asset there now to the trash first; without it nothing changes."""

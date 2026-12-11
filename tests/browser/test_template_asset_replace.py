@@ -93,3 +93,21 @@ def test_a_name_with_no_usable_letters_uploads_under_a_generated_id(page):
         "document.querySelector('#assetStatus').textContent === 'Uploaded asset asset-2.'")
     assert dialogs == []
     assert served_color(page, "asset-1") == (0, 0, 255)
+
+
+def test_a_second_upload_asks_even_before_the_library_has_reloaded(page):
+    open_designer(page, uses_logo())
+    waiting = []
+    page.route("**/api/template/assets", lambda route: waiting.append(route)
+               if route.request.method == "GET" else route.continue_())
+    upload(page, "badge.png", (0, 0, 255))
+    page.wait_for_function(
+        "document.querySelector('#assetStatus').textContent === 'Uploaded asset badge.'")
+    messages = []
+    page.once("dialog", lambda d: (messages.append(d.message), d.dismiss()))
+    upload(page, "badge.png", (255, 128, 0))
+    page.wait_for_timeout(500)
+    assert messages == ["badge is already in the library. Replace it?"]
+    assert served_color(page, "badge") == (0, 0, 255)
+    for route in waiting:
+        route.continue_()
