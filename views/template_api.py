@@ -7,6 +7,7 @@ asset ids follow wallrender's pattern, and only PNG and JPEG are kept.
 """
 
 import base64
+import functools
 import hashlib
 import io
 import json
@@ -14,6 +15,7 @@ import math
 import os
 import re
 import shutil
+import threading
 import time
 import unicodedata
 import zipfile
@@ -52,14 +54,15 @@ OPEN_HEADROOM = 64 * 1024
 # a package keeps 64 KB clear of the limit. Base64 makes an asset a third
 # bigger: a 12 MB photo does not fit.
 MAX_PACKAGE_BYTES = config.MAX_CONTENT_LENGTH - 64 * 1024
-# A deleted asset waits in <assets>/.trash for a day, so Delete can be undone
+# A deleted asset waits in <assets>/.trash for 30 days, so Delete can be undone
 # (and a template that still names it can get it back). An asset replaced by
 # an upload or an opened template waits in .trash/replaced the same way.
 # Each copy keeps its own stamped name, so a second replace or delete of the
-# same id within the day keeps the first; restore takes the newest.
+# same id keeps the first; restore takes the newest, or the copy it names.
 TRASH = ".trash"
 REPLACED = "replaced"
-TRASH_DAYS = 1
+TRASH_DAYS = 30
+DAY = 24 * 3600
 TRASHED_NAME = re.compile(
     rf"(?P<id>{ASSET_ID.pattern})(?:\.(?P<stamp>[0-9]{{1,20}}))?\.(?:{'|'.join(EXTENSIONS)})")
 # Decoded assets and resized image layers, shared by every render: a preview
@@ -67,6 +70,18 @@ TRASHED_NAME = re.compile(
 # 2000 px logo again. Keyed by a digest of the file's bytes, so a replaced
 # asset is never drawn stale.
 ASSET_CACHE = AssetCache()
+# Held while an asset goes in or out of the library, so a restore never lands
+# on an upload of the same id made a moment before.
+LIBRARY = threading.Lock()
+
+
+def _library_change(view):
+    """Run a view while holding LIBRARY."""
+    @functools.wraps(view)
+    def held(*args, **kwargs):
+        with LIBRARY:
+            return view(*args, **kwargs)
+    return held
 
 
 def _folder():
@@ -573,7 +588,8 @@ def _trashed_path(asset_id, folder=None):
 
 def _to_trash(path, folder):
     """Move a library file into a trash slot under a new stamp, so earlier
-    copies of the same id stay there too until their day is up."""
+    copies of the same id stay there too until their 30 days are up. The
+    stamp is the date those count from; the file keeps its own."""
     asset_id, ext = os.path.splitext(os.path.basename(path))
     stamp = time.time_ns()
     while True:
@@ -582,22 +598,65 @@ def _to_trash(path, folder):
             break
         stamp += 1
     shutil.move(path, kept)
-    os.utime(kept)  # the day in the trash counts from now
+
+
+def _trash_copies():
+    """(slot, name, id, trashed) of every copy in the trash. trashed is in
+    seconds, or None for a copy from before stamps, whose date is unknown."""
+    for slot, folder in (("deleted", os.path.join(_folder(), TRASH)),
+                         (REPLACED, os.path.join(_folder(), TRASH, REPLACED))):
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+            match = TRASHED_NAME.fullmatch(name)
+            if match and os.path.isfile(os.path.join(folder, name)):
+                yield slot, name, match["id"], int(match["stamp"]) / 1e9 if match["stamp"] else None
+
+
+def _slot_path(slot, name):
+    return os.path.join(_folder(), TRASH, *([REPLACED] if slot == REPLACED else []), name)
+
+
+def _steady():
+    """Seconds that setting the computer's clock does not change. They count
+    time asleep where the system can say (a Mac, Linux)."""
+    clock = getattr(time, "CLOCK_BOOTTIME", getattr(time, "CLOCK_MONOTONIC", None))
+    return time.monotonic() if clock is None else time.clock_gettime(clock)
+
+
+_CLOCK_OFFSET = time.time() - _steady()
 
 
 def _empty_trash():
-    """Remove what has been in the trash longer than TRASH_DAYS."""
-    cutoff = time.time() - TRASH_DAYS * 24 * 3600
-    for folder in (os.path.join(_folder(), TRASH), os.path.join(_folder(), TRASH, REPLACED)):
-        if not os.path.isdir(folder):
-            continue
-        for name in os.listdir(folder):
-            path = os.path.join(folder, name)
-            try:
-                if os.path.isfile(path) and os.path.getmtime(path) < cutoff:
-                    os.remove(path)
-            except OSError:
-                pass  # gone already, from another request
+    """Remove what has been in the trash longer than TRASH_DAYS, by the date
+    in its name. A copy with no date stays until Delete forever. Nothing goes
+    while the clock is over a day ahead of where it was when EWOK started:
+    a clock set wrong would take everything at once."""
+    now = time.time()
+    if now - _steady() - _CLOCK_OFFSET <= DAY:
+        for slot, name, _id, trashed in list(_trash_copies()):
+            if trashed is not None and now - trashed > TRASH_DAYS * DAY:
+                _remove(_slot_path(slot, name))
+    _drop_thumbs()
+
+
+def _remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass  # gone already, from another request
+
+
+def _drop_thumbs():
+    """Remove the thumbnails of every id with no copy left, in the library or
+    the trash. The thumbnails are listed first, so one made meanwhile stays."""
+    folder = os.path.join(_folder(), THUMBS)
+    made = [name for name in os.listdir(folder) if not name.endswith(".part")] if os.path.isdir(folder) else []
+    if not made:
+        return
+    kept = {asset_id for _slot, _name, asset_id, _trashed in _trash_copies()}
+    kept.update(asset_id for asset_id, _path in _library_files())
+    for name in made:
+        if name.split(".")[0] not in kept:
+            _remove(os.path.join(folder, name))
 
 
 def _image_info(asset_id, path):
@@ -681,21 +740,29 @@ def _same_bytes(path, data):
 
 def _store_asset(asset_id, data):
     """Keep data as <id>.png or .jpg. A different file already under that id
-    moves to the trash's replaced slot for a day, so restore can bring it
-    back. Returns (info, None) or (None, error)."""
+    moves to the trash's replaced slot, so restore can bring it back. Returns (info, None) or (None, error)."""
     checked = _check_asset(data)
     if isinstance(checked, str):
         return None, checked
     fmt, width, height = checked
     info = {"id": asset_id, "width": width, "height": height}
-    old = _asset_path(asset_id)
-    if old and _same_bytes(old, data):
-        return info, None
-    _empty_trash()
-    if old:
-        _to_trash(old, _replaced())
-    with open(os.path.join(_folder(), f"{asset_id}.{FORMATS[fmt]}"), "wb") as handle:
-        handle.write(data)
+    path = os.path.join(_folder(), f"{asset_id}.{FORMATS[fmt]}")
+    with LIBRARY:
+        old = _asset_path(asset_id)
+        if old and _same_bytes(old, data):
+            return info, None
+        _empty_trash()
+        # Whole on disk before the old one moves, so a full disk loses neither.
+        partial = f"{path}.part"
+        try:
+            with open(partial, "wb") as handle:
+                handle.write(data)
+            if old:
+                _to_trash(old, _replaced())
+            os.replace(partial, path)
+        finally:
+            if os.path.exists(partial):
+                os.remove(partial)
     return info, None
 
 
@@ -718,6 +785,22 @@ THUMB_SIDE = 96
 THUMB_JPEG_QUALITY = 85
 
 
+def _make_thumb(path):
+    """(bytes, extension) of an image file's thumbnail."""
+    with Image.open(path, formats=tuple(FORMATS)) as img:
+        img.draft("RGB", (THUMB_SIDE * 2, THUMB_SIDE * 2))  # JPEG: decode at a fraction of full size
+        thumb = ImageOps.exif_transpose(img)  # as wallrender draws it
+    alpha = thumb.mode in ("RGBA", "LA", "PA") or "transparency" in thumb.info
+    thumb = thumb.convert("RGBA" if alpha else "RGB")
+    thumb.thumbnail((THUMB_SIDE, THUMB_SIDE), Image.LANCZOS)
+    buffer = io.BytesIO()
+    if alpha:
+        thumb.save(buffer, "PNG", optimize=True)
+    else:
+        thumb.save(buffer, "JPEG", quality=THUMB_JPEG_QUALITY)
+    return buffer.getvalue(), "png" if alpha else "jpg"
+
+
 def _thumb_path(asset_id, path):
     """The cached thumbnail of an asset file, made on first use."""
     folder = os.path.join(_folder(), THUMBS)
@@ -728,19 +811,11 @@ def _thumb_path(asset_id, path):
         cached = os.path.join(folder, f"{key}.{ext}")
         if os.path.isfile(cached):
             return cached
-    with Image.open(path, formats=tuple(FORMATS)) as img:
-        img.draft("RGB", (THUMB_SIDE * 2, THUMB_SIDE * 2))  # JPEG: decode at a fraction of full size
-        thumb = ImageOps.exif_transpose(img)  # as wallrender draws it
-    alpha = thumb.mode in ("RGBA", "LA", "PA") or "transparency" in thumb.info
-    thumb = thumb.convert("RGBA" if alpha else "RGB")
-    thumb.thumbnail((THUMB_SIDE, THUMB_SIDE), Image.LANCZOS)
-    ext = "png" if alpha else "jpg"
+    data, ext = _make_thumb(path)
     cached = os.path.join(folder, f"{key}.{ext}")
     partial = f"{cached}.{os.getpid()}.{time.time_ns()}.part"
-    if alpha:
-        thumb.save(partial, "PNG", optimize=True)
-    else:
-        thumb.save(partial, "JPEG", quality=THUMB_JPEG_QUALITY)
+    with open(partial, "wb") as handle:
+        handle.write(data)
     os.replace(partial, cached)  # another request making the same one is harmless
     for name in os.listdir(folder):  # older thumbnails of this id
         if name.startswith(f"{asset_id}.") and name != os.path.basename(cached) and not name.endswith(".part"):
@@ -763,6 +838,7 @@ def serve_thumb(asset_id):
 
 
 @template_bp.route("/assets/<asset_id>", methods=["DELETE"])
+@_library_change
 def delete_asset(asset_id):
     path = _asset_path(asset_id)
     if not path:
@@ -773,6 +849,7 @@ def delete_asset(asset_id):
 
 
 @template_bp.route("/assets/<asset_id>/restore", methods=["POST"])
+@_library_change
 def restore_asset(asset_id):
     """Move an asset back from the trash. By default that is the copy a
     replace pushed out (the library's own version from before), else the
@@ -787,9 +864,91 @@ def restore_asset(asset_id):
         return jsonify({"error": f"Nothing to undo: {asset_id} is no longer in the trash."}), 404
     if _asset_path(asset_id):
         return jsonify({"error": f"Not restored: a newer {asset_id} is in the library."}), 409
+    return _put_back(kept, asset_id)
+
+
+def _put_back(kept, asset_id):
     path = os.path.join(_folder(), f"{asset_id}{os.path.splitext(kept)[1]}")
     shutil.move(kept, path)
     return jsonify(_image_info(asset_id, path))
+
+
+# --- The trash: what waits there, and for how long ------------------------
+
+TRASH_GONE = "That copy is no longer in the trash."
+
+
+def _trash_item(slot, name):
+    """(path, id) of one copy by its key, or None. Names are checked, never joined raw."""
+    match = TRASHED_NAME.fullmatch(name)
+    if slot not in ("deleted", REPLACED) or not match:
+        return None
+    path = _slot_path(slot, name)
+    return (path, match["id"]) if os.path.isfile(path) else None
+
+
+@template_bp.route("/trash", methods=["GET"])
+def list_trash():
+    """Every deleted or replaced copy, the newest first, with the day it goes
+    for good (times in ms, as JavaScript counts them; null for no date)."""
+    _empty_trash()
+    items = []
+    for slot, name, asset_id, trashed in _trash_copies():
+        path = _slot_path(slot, name)
+        at = None if trashed is None else round(trashed * 1000)
+        try:
+            info = _image_info(asset_id, path)
+        except (OSError, Image.DecompressionBombError):
+            info = {"id": asset_id, "width": None, "height": None}  # not readable: it can still be deleted
+        try:
+            size = os.path.getsize(path)
+        except OSError:
+            continue  # gone meanwhile
+        items.append({**info, "key": f"{slot}/{name}", "slot": slot, "bytes": size, "at": at,
+                      "goes": None if at is None else at + TRASH_DAYS * DAY * 1000})
+    items.sort(key=lambda item: item["at"] or 0, reverse=True)
+    return jsonify({"items": items, "days": TRASH_DAYS})
+
+
+@template_bp.route("/trash/<slot>/<name>/thumb", methods=["GET"])
+def serve_trash_thumb(slot, name):
+    """A thumbnail of one copy, made each time: the list is seldom open."""
+    found = _trash_item(slot, name)
+    if not found:
+        return jsonify({"error": TRASH_GONE}), 404
+    try:
+        data, ext = _make_thumb(found[0])
+    except (OSError, Image.DecompressionBombError):
+        return jsonify({"error": "That copy is not a readable image."}), 404
+    return send_file(io.BytesIO(data), mimetype="image/png" if ext == "png" else "image/jpeg")
+
+
+@template_bp.route("/trash/<slot>/<name>/restore", methods=["POST"])
+@_library_change
+def restore_copy(slot, name):
+    """Put one copy back in the library. When its id is in use, ?swap=yes
+    moves the asset there now to the trash first; without it nothing changes."""
+    _empty_trash()
+    found = _trash_item(slot, name)
+    if not found:
+        return jsonify({"error": TRASH_GONE}), 404
+    kept, asset_id = found
+    current = _asset_path(asset_id)
+    if current and request.args.get("swap") != "yes":
+        return jsonify({"error": f"Not restored: a newer {asset_id} is in the library."}), 409
+    if current:
+        _to_trash(current, _replaced())
+    return _put_back(kept, asset_id)
+
+
+@template_bp.route("/trash/<slot>/<name>", methods=["DELETE"])
+def delete_forever(slot, name):
+    """Remove one copy for good. Gone already is the same answer."""
+    found = _trash_item(slot, name)
+    if found:
+        _remove(found[0])
+    _drop_thumbs()
+    return "", 204
 
 
 # --- Template sets: one design on several canvases ------------------------

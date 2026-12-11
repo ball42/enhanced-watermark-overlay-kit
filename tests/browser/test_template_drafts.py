@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-ASK = "Start a new template? The current design is not saved unless you downloaded it."
+ASK = "Start a new template? The current design stays in Recent templates, under More."
 TAB_DRAFT = ("JSON.parse(localStorage.getItem('ewok-draft:'"
              " + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id) || 'null')")
 DRAFT_LIST = "JSON.parse(localStorage.getItem('ewok-drafts') || '[]')"
@@ -54,6 +54,9 @@ def test_open_over_an_edited_design_asks_and_cancel_changes_nothing(page):
     open_designer(page)
     add_text_layer(page)
     rename(page, "Lobby")
+    # Past the render of the last edit, which becomes its thumbnail.
+    page.wait_for_function("!document.querySelector('.tpl-preview').classList.contains('is-stale')")
+    page.wait_for_timeout(100)
     stored = page.evaluate("JSON.stringify(localStorage)")
     asked = []
     page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
@@ -135,7 +138,9 @@ def test_drafts_keep_the_ten_newest(page):
     assert len(drafts) == 10
     assert drafts[0]["name"] == "Fresh"
     assert "old9" not in [d["id"] for d in drafts]
-    assert page.evaluate("localStorage.getItem('ewok-draft:old9')") is None
+    # The eleventh waits with the removed designs, whole (test_template_recent.py).
+    assert page.evaluate("JSON.parse(localStorage.getItem('ewok-drafts-removed')).map((d) => d.id)") == ["old9"]
+    assert page.evaluate("localStorage.getItem('ewok-draft:old9')") is not None
 
 
 def test_the_single_draft_from_before_opens_once_and_moves_into_the_list(page):

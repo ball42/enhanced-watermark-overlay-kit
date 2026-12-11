@@ -53,7 +53,7 @@ def test_ok_replaces_and_undo_puts_the_library_logo_back(page):
     on_library_question(page, lambda d: d.accept())
     open_package(page)
     status_starts(page, "Opened theirs.brander.json.")
-    assert "Replaced library assets: logo (the old copies stay in the trash for a day)." \
+    assert "Replaced library assets: logo (the old copies wait 30 days under Assets, Recently deleted)." \
         in page.inner_text("#ioStatus")
     assert "Added assets" not in page.inner_text("#ioStatus")
     assert served_color(page, "logo") == (0, 0, 255)

@@ -1953,6 +1953,90 @@ button.tpl-fleet-fact-link {
   text-align: right;
 }
 
+/* ── Recent templates, and the removed lists ───── */
+
+.tpl-row-acts {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.tpl-row-acts .rb-btn,
+.tpl-recent-undo .rb-btn {
+  min-height: 44px;
+}
+
+/* The design in this tab: the words say so; the bar and tint add weight. */
+.tpl-download.is-current {
+  padding: var(--space-sm);
+  border-left: 3px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-light);
+}
+
+.tpl-recent-now {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.tpl-recent-undo {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.tpl-removed {
+  border-top: 1px solid var(--color-border);
+}
+
+.tpl-removed > summary {
+  padding: 12px 0;
+  min-height: 44px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tpl-removed .tpl-download {
+  flex-wrap: wrap;
+}
+
+.tpl-removed .tpl-download-what {
+  flex-basis: 10rem;
+}
+
+/* A logo whole, as in the library above it, not cropped to a phone's shape. */
+#assetTrashList .tpl-download-thumb {
+  height: 40px;
+  border: 1px solid var(--color-border);
+  background: repeating-conic-gradient(var(--ewok-checker-a) 0% 25%, var(--ewok-checker-b) 0% 50%) 50% / 10px 10px;
+}
+
+#assetTrashList .tpl-download-thumb img {
+  object-fit: contain;
+}
+
+/* On a phone Remove is its icon (named for a screen reader), so the name
+   keeps its room; at a larger text size the buttons go under the name. */
+@media (max-width: 600px) {
+  #recentList .tpl-download {
+    flex-wrap: wrap;
+    column-gap: var(--space-sm);
+  }
+
+  #recentList .tpl-download-what {
+    flex-basis: 7rem;
+  }
+
+  .tpl-recent-remove {
+    min-width: 44px;
+  }
+
+  .tpl-recent-remove span {
+    display: none;
+  }
+}
+
 /* ── Template sets: canvas tabs, twin frames, linked or own ── */
 
 .tpl-canvas-bar {
@@ -2250,7 +2334,7 @@ button.tpl-fleet-fact-link {
 
   #templateEditor :is(small, .rb-badge, .tpl-actionbar-name label, .tpl-box label, .tpl-variant-key, .tpl-variant-list label,
     .tpl-device-grid figcaption, .tpl-saved-sub, .tpl-fleet *, .tpl-fleet-summary :not(.tpl-fleet-figure, .tpl-fleet-figure-of, i),
-    .tpl-fleet-progress-text, .tpl-preflight-verdict, .tpl-download-when, .tpl-download-sha, .tpl-canvas-bar-label,
+    .tpl-fleet-progress-text, .tpl-preflight-verdict, .tpl-download-when, .tpl-recent-now, .tpl-download-sha, .tpl-canvas-bar-label,
     .tpl-frame-cap) {
     font-size: 0.875rem;
   }

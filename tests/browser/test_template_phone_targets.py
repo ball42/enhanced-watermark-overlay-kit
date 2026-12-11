@@ -133,6 +133,31 @@ def downloads(page, tmp_path):
     page.click("#showDownloads")
 
 
+def recent_templates(page, tmp_path):
+    for name in ("Front office iPads", "Library kiosk", "Science wing"):
+        page.fill("#tplName", name)
+        page.once("dialog", lambda d: d.accept())
+        page.click("#moreActions > summary")
+        page.click("#newTemplate")
+    page.fill("#tplName", "Lobby")
+    page.click("#moreActions > summary")
+    page.click("#showRecent")
+    page.click('[aria-label="Remove Science wing"]')
+    page.click('[aria-label="Remove Library kiosk"]')
+    page.click("#recentRemoved > summary")
+
+
+def deleted_assets(page, tmp_path):
+    for name in ("logo", "school-crest-with-a-long-name"):
+        page.set_input_files("#assetFile", {
+            "name": f"{name}.png", "mimeType": "image/png",
+            "buffer": make_test_image(60, 60, (40, 120, 200)).getvalue()})
+        page.click(f'[aria-label="Delete asset {name}"]')
+        page.wait_for_selector(f'[aria-label="Restore {name}"]', state="attached")
+    page.click("#assetTrash > summary")
+    page.wait_for_selector('[aria-label="Delete logo forever"]')
+
+
 def devices_tab(page, tmp_path):
     page.click("#tabDevices")
     page.wait_for_selector("#deviceGrid figure", state="visible")
@@ -177,7 +202,8 @@ def a_device_list(page, tmp_path):
 
 
 STATES = [as_first_opened, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
-          a_layer("panel"), more_menu, preflight, downloads, devices_tab, stress_tab,
+          a_layer("panel"), more_menu, preflight, downloads, recent_templates,
+          deleted_assets, devices_tab, stress_tab,
           warnings_and_saved_sample, a_bad_and_a_clear_colour, roles, a_set, a_device_list]
 
 
