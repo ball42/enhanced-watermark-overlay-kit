@@ -1036,6 +1036,67 @@
     // Only a library that really loaded can say an asset is missing.
     state.assetsKnown = resp.ok && Array.isArray(body.assets);
     drawAssets();
+    await loadAssetTrash();
+  }
+
+  // What was deleted or replaced, and the day each copy goes for good.
+  async function loadAssetTrash() {
+    const resp = await fetch('/api/template/trash').catch(() => null);
+    if (!resp || !resp.ok) return; // the library itself loaded; the list stays as it was
+    const items = (await readJson(resp)).items || [];
+    const box = $('#assetTrash');
+    box.hidden = !items.length;
+    $('#assetTrashCount').textContent = items.length;
+    $('#assetTrashList').replaceChildren(...items.map((item) => removedRow({
+      thumb: rowThumb(`/api/template/trash/${item.key}/thumb`),
+      name: item.id,
+      how: [`${item.slot === 'replaced' ? 'Replaced' : 'Deleted'}${item.at ? ` ${when(item.at)}` : ''}`,
+        item.width && `${item.width}×${item.height}`, fileSize(item.bytes)].filter(Boolean).join(' · '),
+      goes: item.goes,
+      restore: () => restoreCopy(item),
+      forget: () => forgetCopy(item),
+    })));
+  }
+
+  const fileSize = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
+
+  // After a row of the list is gone: its heading, or the section's when the
+  // list is empty.
+  function focusAssetTrash() {
+    $($('#assetTrash').hidden ? '#assetsSection > summary' : '#assetTrash > summary').focus();
+  }
+
+  // Put one copy back. An asset with the same id now goes to the list
+  // itself, so ask: every template that uses the id changes.
+  async function restoreCopy(item) {
+    const { id } = item;
+    const there = state.assets.some((a) => a.id === id);
+    if (there) {
+      const uses = assetUses(id);
+      if (!confirm(`Put this older ${id} back${uses.length ? `, used by ${inWords(uses)}` : ''}? `
+        + 'The one in the library now moves to Recently deleted.')) return;
+    }
+    try {
+      const resp = await fetch(`/api/template/trash/${item.key}/restore${there ? '?swap=yes' : ''}`, { method: 'POST' });
+      assetStatus(resp.ok ? `Restored ${id}.` : (await readJson(resp)).error);
+      await loadAssets();
+      focusAssetTrash();
+      queuePreview(); // the template itself did not change
+    } catch (err) {
+      assetStatus('Not restored: could not reach EWOK.');
+    }
+  }
+
+  async function forgetCopy(item) {
+    if (!confirm(`Delete ${item.id} forever? EWOK keeps the only copy, so it can't be brought back.`)) return;
+    try {
+      const resp = await fetch(`/api/template/trash/${item.key}`, { method: 'DELETE' });
+      assetStatus(resp.ok ? `Deleted ${item.id} forever.` : `Not deleted: ${(await readJson(resp)).error}`);
+      await loadAssetTrash();
+      focusAssetTrash();
+    } catch (err) {
+      assetStatus('Not deleted: could not reach EWOK.');
+    }
   }
 
   // An asset id the template names that is not in the library (a new
@@ -1240,7 +1301,7 @@
     line.append(' ', b);
   }
 
-  // A deleted asset waits a day in EWOK's trash, so Delete can be undone.
+  // A deleted asset waits 30 days in EWOK's trash, so Delete can be undone.
   async function undoDelete(id) {
     try {
       const resp = await fetch(`/api/template/assets/${id}/restore?from=deleted`, { method: 'POST' });
@@ -4129,7 +4190,7 @@
       const added = newIds.length ? ` Added assets: ${newIds.join(', ')}.` : '';
       const replacedIds = body.replaced || [];
       const replaced = replacedIds.length
-        ? ` Replaced library assets: ${replacedIds.join(', ')} (the old copies stay in the trash for a day).` : '';
+        ? ` Replaced library assets: ${replacedIds.join(', ')} (the old copies wait 30 days under Assets, Recently deleted).` : '';
       const kept = body.kept && body.kept.length ? ` Kept your library assets: ${body.kept.join(', ')}.` : '';
       const skipped = body.skipped && body.skipped.length ? ` Skipped: ${body.skipped.join('; ')}.` : '';
       const what = body.set ? ` A set of ${body.set.canvases.length} canvases: `

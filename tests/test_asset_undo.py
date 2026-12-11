@@ -1,10 +1,11 @@
-"""Deleting a library asset can be undone: the file waits in a trash folder for a day."""
+"""Deleting a library asset can be undone: the file waits in a trash folder for 30 days."""
 
 import os
 import time
 
 import config
 from tests.test_template_api import export, logo_template, upload
+from tests.test_trash_30_days import age
 
 DAY = 24 * 3600
 
@@ -73,23 +74,21 @@ def test_a_jpeg_comes_back_as_a_jpeg(client):
     assert os.path.isfile(os.path.join(config.TEMPLATE_ASSETS_FOLDER, "photo.jpg"))
 
 
-def test_the_trash_is_emptied_after_a_day(client):
+def test_the_trash_is_emptied_after_30_days(client):
     upload(client, "old.png")
     upload(client, "new.png")
     client.delete("/api/template/assets/old")
-    stale = time.time() - DAY - 60
-    (old,) = os.listdir(trash())
-    os.utime(os.path.join(trash(), old), (stale, stale))
-    client.delete("/api/template/assets/new")  # any delete empties what is over a day old
+    age(30.1)
+    client.delete("/api/template/assets/new")  # any delete empties what is over 30 days old
     assert trashed_ids() == ["new"]
     resp = client.post("/api/template/assets/old/restore")
     assert resp.status_code == 404
 
 
-def test_the_day_counts_from_the_delete_not_the_upload(client):
+def test_the_30_days_count_from_the_delete_not_the_upload(client):
     upload(client, "logo.png")
     path = os.path.join(config.TEMPLATE_ASSETS_FOLDER, "logo.png")
-    stale = time.time() - 3 * DAY
+    stale = time.time() - 40 * DAY
     os.utime(path, (stale, stale))
     client.delete("/api/template/assets/logo")
     client.get("/api/template/assets")

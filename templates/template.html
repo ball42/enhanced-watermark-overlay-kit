@@ -157,6 +157,11 @@
                         </div>
                         <p class="tpl-hint">EWOK keeps the only copy of these files. Download the library now and then to keep one elsewhere.</p>
                         <p id="assetStatus" class="tpl-status tpl-asset-status" aria-live="polite"></p>
+                        <details id="assetTrash" class="tpl-removed" hidden>
+                            <summary>Recently deleted (<span id="assetTrashCount">0</span>)</summary>
+                            <p class="tpl-hint">Each copy waits here for 30 days, then goes for good. A template that uses a deleted asset says it is missing until you restore it.</p>
+                            <ol id="assetTrashList" class="tpl-downloads-list"></ol>
+                        </details>
                     </details>
 
                     <section class="rb-card section-container" aria-labelledby="layersHeading">

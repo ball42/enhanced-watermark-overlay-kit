@@ -1,13 +1,11 @@
-"""The trash keeps every copy of an id from the last day, not only the latest:
+"""The trash keeps every copy of an id from the last 30 days, not only the latest:
 replacing or deleting the same asset twice in a day loses neither copy."""
 
 import os
-import time
 
 import config
 from tests.test_template_api import upload
-
-DAY = 24 * 3600
+from tests.test_trash_30_days import age
 
 
 def served(client, asset_id="logo"):
@@ -61,15 +59,14 @@ def test_deleting_the_same_id_twice_in_a_day_keeps_both_copies(client):
     assert restore(client, source="deleted").status_code == 404
 
 
-def test_every_kept_copy_still_leaves_after_a_day(client):
+def test_every_kept_copy_still_leaves_after_30_days(client):
     upload(client, "logo.png", size=(10, 10))
     upload(client, "logo.png", size=(20, 20))
     upload(client, "logo.png", size=(30, 30))
     client.delete("/api/template/assets/logo")
     assert len(trash_files()) == 3
-    stale = time.time() - DAY - 60
-    for path in trash_files():
-        os.utime(path, (stale, stale))
+    age(30.1)
+    age(30.1, "replaced")
     client.get("/api/template/assets")  # any library request empties the trash
     assert trash_files() == []
     assert restore(client).status_code == 404

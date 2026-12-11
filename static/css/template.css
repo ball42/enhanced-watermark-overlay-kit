@@ -1956,7 +1956,8 @@ button.tpl-fleet-fact-link {
 /* ── Recent templates, and the removed lists ───── */
 
 .tpl-row-acts {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-sm);
@@ -2001,7 +2002,39 @@ button.tpl-fleet-fact-link {
 }
 
 .tpl-removed .tpl-download-what {
-  flex-basis: 12rem;
+  flex-basis: 10rem;
+}
+
+/* A logo whole, as in the library above it, not cropped to a phone's shape. */
+#assetTrashList .tpl-download-thumb {
+  height: 40px;
+  border: 1px solid var(--color-border);
+  background: repeating-conic-gradient(var(--ewok-checker-a) 0% 25%, var(--ewok-checker-b) 0% 50%) 50% / 10px 10px;
+}
+
+#assetTrashList .tpl-download-thumb img {
+  object-fit: contain;
+}
+
+/* On a phone Remove is its icon (named for a screen reader), so the name
+   keeps its room; at a larger text size the buttons go under the name. */
+@media (max-width: 600px) {
+  #recentList .tpl-download {
+    flex-wrap: wrap;
+    column-gap: var(--space-sm);
+  }
+
+  #recentList .tpl-download-what {
+    flex-basis: 7rem;
+  }
+
+  .tpl-recent-remove {
+    min-width: 44px;
+  }
+
+  .tpl-recent-remove span {
+    display: none;
+  }
 }
 
 /* ── Template sets: canvas tabs, twin frames, linked or own ── */
@@ -2301,7 +2334,7 @@ button.tpl-fleet-fact-link {
 
   #templateEditor :is(small, .rb-badge, .tpl-actionbar-name label, .tpl-box label, .tpl-variant-key, .tpl-variant-list label,
     .tpl-device-grid figcaption, .tpl-saved-sub, .tpl-fleet *, .tpl-fleet-summary :not(.tpl-fleet-figure, .tpl-fleet-figure-of, i),
-    .tpl-fleet-progress-text, .tpl-preflight-verdict, .tpl-download-when, .tpl-download-sha, .tpl-canvas-bar-label,
+    .tpl-fleet-progress-text, .tpl-preflight-verdict, .tpl-download-when, .tpl-recent-now, .tpl-download-sha, .tpl-canvas-bar-label,
     .tpl-frame-cap) {
     font-size: 0.875rem;
   }
