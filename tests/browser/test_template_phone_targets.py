@@ -1,0 +1,212 @@
+"""Template designer on a phone, at the usual text size and at 200%: every
+control is at least 44 px both ways, no text is under 14 px, no word breaks in
+the middle, and nothing runs off the side, whatever is open."""
+
+import io
+
+import pytest
+
+from tests.conftest import make_test_image
+
+# Controls a person can tap now. A checkbox, radio or file input counts as the
+# label around it. Not counted: the boxes drawn on the wallpaper (they are as
+# big as the layer) and the name-length marks, which sit where the data puts
+# them and share one tap area, the plot (checked below).
+SMALL = """() => [...document.querySelectorAll('button, a, input, select, summary, textarea, [role=tab]')]
+  .filter((e) => !e.matches('.tpl-fleet-mark'))
+  .map((e) => (e.matches('[type=checkbox], [type=radio], [type=file]') ? e.closest('label') : e))
+  .filter((e) => e && e.checkVisibility({ visibilityProperty: true }))
+  .map((e) => [e, e.getBoundingClientRect()])
+  .filter(([, r]) => r.width && r.height && (r.width < 43.5 || r.height < 43.5))
+  .map(([e, r]) => `${e.id || e.className || e.dataset.box || e.tagName} "${e.textContent.trim().slice(0, 24)}" ${Math.round(r.width)}x${Math.round(r.height)}`)"""
+
+TINY = """() => {
+  const found = new Set();
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const e = walk.currentNode.parentElement;
+    if (!walk.currentNode.textContent.trim() || e.closest('script, style, option, #stage, .tpl-screen, .visually-hidden')) continue;
+    if (!e.checkVisibility({ visibilityProperty: true })) continue;
+    const size = parseFloat(getComputedStyle(e).fontSize);
+    if (size < 13.99) found.add(`${e.id || e.className || e.tagName} "${walk.currentNode.textContent.trim().slice(0, 24)}" ${size}px`);
+  }
+  for (const e of document.querySelectorAll('#templateEditor *')) {
+    if (e.closest('#stage, .tpl-screen') || !e.checkVisibility({ visibilityProperty: true })) continue;
+    for (const part of ['::before', '::after']) {
+      const s = getComputedStyle(e, part);
+      if (/[A-Za-z]/.test(s.content.replace(/^none$|^normal$|url\\(.*\\)/, '')) && parseFloat(s.fontSize) < 13.99) found.add(`${e.className || e.tagName}${part} ${s.content} ${s.fontSize}`);
+    }
+  }
+  return [...found];
+}"""
+
+# A plain word (letters only, no longer than a real one) drawn on two lines.
+BROKEN = """() => {
+  const found = new Set();
+  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const node = walk.currentNode;
+    const e = node.parentElement;
+    if (e.closest('script, style, option, textarea, #stage, .tpl-screen, .visually-hidden') || !e.checkVisibility({ visibilityProperty: true })) continue;
+    for (const m of node.textContent.matchAll(/(?<![A-Za-z])[A-Za-z]{2,20}(?![A-Za-z])/g)) {
+      const range = document.createRange();
+      range.setStart(node, m.index);
+      range.setEnd(node, m.index + m[0].length);
+      const tops = new Set([...range.getClientRects()].filter((r) => r.width > 0.5).map((r) => Math.round(r.top)));
+      if (tops.size > 1) found.add(`${e.id || e.className || e.tagName} "${m[0]}"`);
+    }
+  }
+  return [...found];
+}"""
+
+OFF_SIDE = """() => [...document.querySelectorAll('body *')].filter((e) => {
+  if (e.closest('#stage, .tpl-screen, .tpl-strip, .visually-hidden') || !e.checkVisibility({ visibilityProperty: true })) return false;
+  const r = e.getBoundingClientRect();
+  return r.width > 1 && (r.right > innerWidth + 0.5 || r.left < -0.5);
+}).map((e) => `${e.id || e.className || e.tagName} ${Math.round(e.getBoundingClientRect().right)}`)"""
+
+# Words wider than the button or badge that holds them.
+CUT = """() => [...document.querySelectorAll('.rb-btn, .rb-badge, .tpl-more-menu button, [role=tab], .tpl-canvas-pick, .tpl-fleet-filter')]
+  .filter((e) => e.checkVisibility({ visibilityProperty: true }) && (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1))
+  .map((e) => `${e.id || e.className} "${e.textContent.trim().slice(0, 30)}" ${e.scrollWidth}x${e.scrollHeight} in ${e.clientWidth}x${e.clientHeight}`)"""
+
+# Removing something is never right beside another button.
+CLOSE = """() => {
+  const undoes = /delete|remove|undo|clear|forget|empty|relink/i;
+  const all = [...document.querySelectorAll('button')].filter((e) => !e.matches('.tpl-fleet-mark') && e.checkVisibility({ visibilityProperty: true }))
+    .map((e) => ({ name: (e.getAttribute('aria-label') || e.textContent).trim(), r: e.getBoundingClientRect() }));
+  const found = [];
+  all.forEach((a, i) => all.slice(i + 1).forEach((b) => {
+    if (!undoes.test(a.name) || !undoes.test(b.name)) return;
+    const dx = Math.max(a.r.left - b.r.right, b.r.left - a.r.right, 0);
+    const dy = Math.max(a.r.top - b.r.bottom, b.r.top - a.r.bottom, 0);
+    if (Math.hypot(dx, dy) < 7.5) found.push(`${a.name} / ${b.name}: ${Math.hypot(dx, dy).toFixed(1)}px`);
+  }));
+  return found;
+}"""
+
+
+def problems(page):
+    return {
+        "under 44 px": page.evaluate(SMALL),
+        "text under 14 px": page.evaluate(TINY),
+        "broken words": page.evaluate(BROKEN),
+        "off the side": page.evaluate(OFF_SIDE),
+        "cut off": page.evaluate(CUT),
+        "undo or delete too close": page.evaluate(CLOSE),
+        "page width": [] if page.evaluate("document.documentElement.scrollWidth") <= 390 else ["scrolls sideways"],
+    }
+
+
+def as_first_opened(page, tmp_path):
+    pass
+
+
+def every_section_and_layer(page, tmp_path):
+    for name in ("logo", "photo"):
+        page.set_input_files("#assetFile", {
+            "name": f"{name}.png", "mimeType": "image/png",
+            "buffer": make_test_image(60, 60, (40, 120, 200)).getvalue()})
+        page.wait_for_function(f"document.querySelector('#assetList').textContent.includes('{name}')")
+    page.check("#personFields")
+
+
+def a_layer(kind):
+    def state(page, tmp_path):
+        page.click(f"[data-add={kind}]")
+        page.fill("[data-box=x]", "0.3")
+        page.evaluate("document.activeElement.blur()")
+    state.__name__ = f"a_{kind}_layer"
+    return state
+
+
+def more_menu(page, tmp_path):
+    page.click("#moreActions > summary")
+
+
+def preflight(page, tmp_path):
+    page.click("#preflightToggle")
+
+
+def downloads(page, tmp_path):
+    page.click("#moreActions > summary")
+    page.click("#showDownloads")
+
+
+def devices_tab(page, tmp_path):
+    page.click("#tabDevices")
+    page.wait_for_selector("#deviceGrid figure", state="visible")
+
+
+def stress_tab(page, tmp_path):
+    page.click("#tabStress")
+    page.check("#stressToggle")
+    page.wait_for_selector("#stressRenders figure", state="visible")
+
+
+def warnings_and_saved_sample(page, tmp_path):
+    page.fill("#sample-device_name", "W" * 48)
+    page.click("#saveSample")
+    page.fill("#saveSampleName", "Front desk")
+    page.click("#saveSampleForm button[type=submit]")
+    page.click("#saveSample")
+    page.wait_for_function("/\\d+ warning/.test(document.querySelector('#warningCount').textContent)")
+
+
+def a_bad_and_a_clear_colour(page, tmp_path):
+    page.fill("#bgColorHex", "#12zz")
+    page.fill("#propColorHex", "#FFFFFF80")
+
+
+def roles(page, tmp_path):
+    page.check("#rolesOn")
+
+
+def a_set(page, tmp_path):
+    page.click("#addCanvas > summary")
+    page.click("#addCanvasMenu button >> nth=0")
+    page.wait_for_selector("#setFoot", state="visible")
+
+
+def a_device_list(page, tmp_path):
+    rows = [f"{'Front desk iPad ' * (i % 4 + 1)}{i},IT-{i:04d},Building {i % 3}" for i in range(12)]
+    csv = io.BytesIO(("device_name,asset_tag,location.building\n" + "\n".join(rows)).encode())
+    page.set_input_files("#fleetFile", {"name": "devices.csv", "mimeType": "text/csv", "buffer": csv.getvalue()})
+    page.wait_for_selector("#fleetSummary", state="visible")
+    page.wait_for_function("document.querySelectorAll('#fleetSheet > li').length === 12")
+
+
+STATES = [as_first_opened, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
+          a_layer("panel"), more_menu, preflight, downloads, devices_tab, stress_tab,
+          warnings_and_saved_sample, a_bad_and_a_clear_colour, roles, a_set, a_device_list]
+
+
+@pytest.mark.parametrize("text", [100, 200], ids=["text100", "text200"])
+@pytest.mark.parametrize("state", STATES, ids=lambda s: s.__name__)
+def test_every_control_is_easy_to_tap_and_read(page, tmp_path, state, text):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto("/template")
+    page.wait_for_selector("#previewImage:not([hidden])")
+    page.evaluate(f"document.documentElement.style.fontSize = '{text}%'")
+    if state is not as_first_opened:
+        page.evaluate("document.querySelectorAll('details.tpl-section, .tpl-json-values').forEach((d) => { d.open = true; })")
+    state(page, tmp_path)
+    page.wait_for_timeout(400)
+    found = {what: list_ for what, list_ in problems(page).items() if list_}
+    assert not found, "\n".join(f"{what} ({len(list_)}): {list_}" for what, list_ in found.items())
+
+
+def test_a_tap_anywhere_on_the_name_length_plot_picks_the_nearest_device(page, tmp_path):
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto("/template")
+    page.wait_for_selector("#previewImage:not([hidden])")
+    page.evaluate("document.querySelector('#valuesSection').open = true")
+    a_device_list(page, tmp_path)
+    plot = page.locator(".tpl-fleet-strip-plot")
+    plot.scroll_into_view_if_needed()
+    assert plot.bounding_box()["height"] >= 44
+    plot.click(position={"x": 2, "y": 4})  # far from every mark; the shortest name is nearest
+    picked = page.get_attribute(".tpl-fleet-mark[aria-current]", "title")
+    first = page.evaluate("""[...document.querySelectorAll('.tpl-fleet-mark')]
+      .sort((a, b) => parseFloat(a.style.left) - parseFloat(b.style.left))[0].style.left""")
+    assert page.evaluate("document.querySelector('.tpl-fleet-mark[aria-current]').style.left") == first, picked
