@@ -4399,8 +4399,14 @@
   // The sticky preview sits just under the sticky action bar, whatever its height.
   function trackBarHeight() {
     const bar = $('.tpl-actionbar');
-    const set = () => document.documentElement.style.setProperty('--tpl-bar-h', `${bar.offsetHeight}px`);
+    const set = () => {
+      document.documentElement.style.setProperty('--tpl-bar-h', `${bar.offsetHeight}px`);
+      // A missing-asset warning already lets the bar go on a phone (template.css).
+      bar.classList.toggle('is-tall', oneColumn.matches && $('#missingAssets').hidden
+        && bar.offsetHeight > window.innerHeight * 0.4);
+    };
     set();
+    window.addEventListener('resize', set);
     if (window.ResizeObserver) new ResizeObserver(set).observe(bar);
   }
 

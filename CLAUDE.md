@@ -90,6 +90,7 @@ Disposable data lives in gitignored folders (`static/uploads/`, `temp/`). The as
 - **Path safety:** All file-serving endpoints use `safe_filepath()` in `views/api.py` — `os.path.basename()` + `os.path.realpath()` containment check
 - **Hex colors:** Validated via `hex_to_rgb()` in `utils/image_processing.py` — regex-based, returns `(0,0,0)` fallback
 - **Font loading:** `load_font(size)` helper with system font fallback chain
+- **Phone (one column, 900 px and under):** while a field in `.tpl-controls` has focus and the stage is off the screen, `#liveStrip` (`bindStrip()` in `template.js`) shows the last render, the edited layer close up and the outcome in words. It sits at `visualViewport.offsetTop`, so it stays on screen with the keyboard up. Call `stripOutcome()` wherever a render starts or ends. Sizes for a phone are the last block of `template.css`: every control 44 px, no text under 14 px, fields 16 px (iPhone Safari zooms into smaller ones). `tests/browser/test_template_phone_targets.py` measures each state of the page at 100% and 200% text; add a state there for anything new that opens.
 - **Temp cleanup:** `utils/cleanup.py` runs via `before_request` hook — removes files older than 1 hour, at most every 5 minutes
 - **SECRET_KEY:** Uses `$SECRET_KEY` env var; falls back to `secrets.token_hex(32)` with a DEBUG log (EWOK keeps no sessions)
 

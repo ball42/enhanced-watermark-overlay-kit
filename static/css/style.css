@@ -1265,3 +1265,43 @@ body {
 .ewok-theme-toggle {
   flex: none;
 }
+
+/* On a phone the navbar's links and the toggle are 44 px, and at large text
+   the links wrap under the name instead of running off the side. */
+@media (max-width: 900px) {
+  .ewok-nav {
+    flex-wrap: wrap;
+  }
+
+  .ewok-brand,
+  .mode-nav a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .ewok-theme-toggle {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* A hex gives way inside a narrow card at large text. */
+@media (max-width: 900px) {
+  .color-input .color-hex,
+  .control-group .color-input .color-hex {
+    flex: 1 1 0;
+    width: 0;
+    min-width: min(calc(9ch + 2 * var(--space-sm) + 2px), calc(100% - 44px - var(--space-xs)));
+  }
+
+  .color-field :is(.color-hex-error, .color-hex-note) {
+    font-size: 0.875rem;
+  }
+}
+
+@media (max-width: 340px) {
+  .mode-nav a {
+    padding: 6px 8px;
+  }
+}

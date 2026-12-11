@@ -30,10 +30,17 @@ TINY = """() => {
     const size = parseFloat(getComputedStyle(e).fontSize);
     if (size < 13.99) found.add(`${e.id || e.className || e.tagName} "${walk.currentNode.textContent.trim().slice(0, 24)}" ${size}px`);
   }
+  for (const e of document.querySelectorAll('#templateEditor *')) {
+    if (e.closest('#stage, .tpl-screen') || !e.checkVisibility({ visibilityProperty: true })) continue;
+    for (const part of ['::before', '::after']) {
+      const s = getComputedStyle(e, part);
+      if (/[A-Za-z]/.test(s.content.replace(/^none$|^normal$|url\\(.*\\)/, '')) && parseFloat(s.fontSize) < 13.99) found.add(`${e.className || e.tagName}${part} ${s.content} ${s.fontSize}`);
+    }
+  }
   return [...found];
 }"""
 
-# A plain word (letters only) drawn on two lines.
+# A plain word (letters only, no longer than a real one) drawn on two lines.
 BROKEN = """() => {
   const found = new Set();
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -41,7 +48,7 @@ BROKEN = """() => {
     const node = walk.currentNode;
     const e = node.parentElement;
     if (e.closest('script, style, option, textarea, #stage, .tpl-screen, .visually-hidden') || !e.checkVisibility({ visibilityProperty: true })) continue;
-    for (const m of node.textContent.matchAll(/[A-Za-z]{2,}/g)) {
+    for (const m of node.textContent.matchAll(/(?<![A-Za-z])[A-Za-z]{2,20}(?![A-Za-z])/g)) {
       const range = document.createRange();
       range.setStart(node, m.index);
       range.setEnd(node, m.index + m[0].length);
@@ -146,6 +153,11 @@ def warnings_and_saved_sample(page, tmp_path):
     page.wait_for_function("/\\d+ warning/.test(document.querySelector('#warningCount').textContent)")
 
 
+def a_bad_and_a_clear_colour(page, tmp_path):
+    page.fill("#bgColorHex", "#12zz")
+    page.fill("#propColorHex", "#FFFFFF80")
+
+
 def roles(page, tmp_path):
     page.check("#rolesOn")
 
@@ -166,7 +178,7 @@ def a_device_list(page, tmp_path):
 
 STATES = [as_first_opened, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
           a_layer("panel"), more_menu, preflight, downloads, devices_tab, stress_tab,
-          warnings_and_saved_sample, roles, a_set, a_device_list]
+          warnings_and_saved_sample, a_bad_and_a_clear_colour, roles, a_set, a_device_list]
 
 
 @pytest.mark.parametrize("text", [100, 200], ids=["text100", "text200"])
