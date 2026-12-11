@@ -366,6 +366,7 @@
   function queuePreview() {
     drawMissing(); // an edit can add or drop a use of a missing asset
     $('.tpl-preview').classList.add('is-stale');
+    stripOutcome('busy');
     markFleetStale();
     scheduleFleetAuto();
     clearTimeout(previewTimer);
@@ -462,6 +463,7 @@
         state.preflight = { rendered: false };
         showWarnings(body.problems || [body.error || 'The preview failed.'], null, null, true);
         setWarningCount(1, 'Not rendered', true);
+        stripOutcome('done');
         drawPreflight();
         setStatus(resp.status === 400 ? 'Not rendered: the template has problems (listed below).'
           : 'Not rendered: an asset or value could not be used (listed below).');
@@ -483,6 +485,7 @@
       state.lastRendered = sent;
       $('#downloadPreview').disabled = false;
       img.onload = () => {
+        drawStrip();
         drawSafeAreas();
         drawDeviceGrid();
       };
@@ -490,6 +493,7 @@
         pickedDevices().length ? 'Fits every selected device.' : 'No devices selected.');
       drawSetWarnings();
       drawWarningTotals();
+      stripOutcome('done');
       const nd = render.device_warnings.length;
       $('#tabDevices').textContent = nd ? `Devices and safe areas (${nd})` : 'Devices and safe areas';
       const shownSize = canvasSize(activeIndex());
@@ -499,6 +503,7 @@
     } catch (err) {
       if (err.name !== 'AbortError') {
         $('#downloadPreview').disabled = true;
+        stripOutcome('offline');
         setStatus('Not rendered: could not reach EWOK.');
         announcePreview('Preview not rendered: could not reach EWOK.');
         state.preflight = { rendered: false, offline: true };
@@ -3579,6 +3584,16 @@
       plot.append(b);
       return b;
     });
+    // In one column the marks are too close for a finger: the whole plot is
+    // the tap area, and a tap picks the mark nearest to it.
+    plot.addEventListener('click', (e) => {
+      if (!oneColumn.matches || buttons.includes(e.target)) return;
+      const far = (b) => {
+        const r = b.getBoundingClientRect();
+        return Math.hypot(r.left + r.width / 2 - e.clientX, r.top + r.height / 2 - e.clientY);
+      };
+      buttons.reduce((near, b) => (far(b) < far(near) ? b : near)).click();
+    });
     plot.addEventListener('keydown', (e) => {
       const i = buttons.indexOf(document.activeElement);
       if (i < 0) return;
@@ -4411,6 +4426,142 @@
     window.addEventListener('resize', queue);
   }
 
+  // ── The live strip: the preview beside the field, on a phone ──
+  // In one column the preview is thousands of pixels below the fields. While
+  // a field is edited and the stage is off the screen, a strip at the top
+  // shows the last render, the edited layer close up, and how it went in
+  // words. It covers the action bar, which comes back when the field is left.
+
+  const oneColumn = window.matchMedia('(max-width: 900px)'); // as in template.css
+  const STRIP_FIELDS = '.tpl-controls :is(input:not([type="file"]), select, textarea)';
+  let stripState = 'busy';
+
+  // The part of the window a person can see: with the keyboard up it is
+  // shorter, and iPhone Safari also moves it down the page.
+  function seenArea() {
+    const vv = window.visualViewport;
+    return vv ? { top: vv.offsetTop, height: vv.height } : { top: 0, height: window.innerHeight };
+  }
+
+  function stripField() {
+    const field = document.activeElement;
+    return oneColumn.matches && field && field.matches(STRIP_FIELDS) ? field : null;
+  }
+
+  function stageInView() {
+    const r = $('#stage').getBoundingClientRect();
+    const { top, height } = seenArea();
+    return Math.min(r.bottom, top + height) - Math.max(r.top, top) > r.height / 2;
+  }
+
+  function placeStrip() {
+    const strip = $('#liveStrip');
+    if (document.activeElement === strip) return;
+    const on = Boolean(stripField()) && !stageInView();
+    if (on) {
+      const { top, height } = seenArea();
+      const root = document.documentElement.style;
+      root.setProperty('--strip-top', `${top}px`);
+      root.setProperty('--strip-h', `${Math.round(Math.max(100, Math.min(176, height * 0.34)))}px`);
+    }
+    strip.hidden = !on;
+    document.documentElement.classList.toggle('has-strip', on);
+    drawStrip();
+  }
+
+  function stripOutcome(outcome) {
+    stripState = outcome;
+    drawStrip();
+  }
+
+  function drawStrip() {
+    if ($('#liveStrip').hidden) return;
+    const src = $('#previewImage').getAttribute('src');
+    [$('#stripImage'), $('#stripZoomImage')].forEach((img) => {
+      if (src && img.getAttribute('src') !== src) img.src = src;
+      img.hidden = !src;
+    });
+    if (stripState === 'done') {
+      $('#stripSay').replaceChildren(...Array.from($('#warningCount').childNodes, (n) => n.cloneNode(true)));
+    } else {
+      const icon = el('i', stripState === 'busy' ? 'fas fa-rotate' : 'fas fa-circle-xmark');
+      icon.setAttribute('aria-hidden', 'true');
+      $('#stripSay').replaceChildren(icon, stripState === 'busy' ? ' Updating…' : ' Not rendered: no answer from EWOK');
+    }
+    drawStripZoom();
+  }
+
+  // The edited layer's box, as large as the strip allows.
+  function drawStripZoom() {
+    const zoom = $('#stripZoom');
+    const field = stripField();
+    const { naturalWidth: w, naturalHeight: h } = $('#previewImage');
+    zoom.hidden = !(field && field.closest('#propsSection') && current() && w);
+    if (zoom.hidden) return;
+    const b = boxAt(state.selected);
+    const scale = Math.min((0.94 * zoom.clientWidth) / (b.w * w), (0.94 * zoom.clientHeight) / (b.h * h), 1);
+    Object.assign($('#stripZoomImage').style, {
+      width: `${w * scale}px`,
+      height: `${h * scale}px`,
+      left: `${zoom.clientWidth / 2 - (b.x + b.w / 2) * w * scale}px`,
+      top: `${zoom.clientHeight / 2 - (b.y + b.h / 2) * h * scale}px`,
+    });
+  }
+
+  // Bring the field, with its label, out from under the strip or the keyboard.
+  function revealField() {
+    const field = stripField();
+    if (!field || $('#liveStrip').hidden) return;
+    const r = field.getBoundingClientRect();
+    const label = field.labels && field.labels[0] && field.labels[0].getBoundingClientRect();
+    const from = label && label.height && label.top < r.top && r.top - label.top < 80 ? label.top : r.top;
+    const { top, height } = seenArea();
+    const over = from - ($('#liveStrip').getBoundingClientRect().bottom + 8);
+    const under = r.bottom - (top + height - 8);
+    if (over < 0) window.scrollBy(0, over);
+    else if (under > 0) window.scrollBy(0, Math.min(under, over));
+  }
+
+  function bindStrip() {
+    let pressed = false;
+    let reveal = false;
+    let queued = false;
+    const run = () => {
+      queued = false;
+      if (pressed) return; // the release queues it again
+      placeStrip();
+      if (reveal) revealField();
+      reveal = false;
+    };
+    const queue = (andReveal) => {
+      reveal = reveal || andReveal;
+      if (!queued) { queued = true; requestAnimationFrame(run); }
+    };
+    // Nothing moves between a press and its release, or the click would miss.
+    document.addEventListener('pointerdown', () => { pressed = true; }, true);
+    ['pointerup', 'pointercancel'].forEach((type) => document.addEventListener(type, () => {
+      pressed = false;
+      queue(false);
+    }, true));
+    document.addEventListener('focusin', () => queue(true));
+    document.addEventListener('focusout', () => queue(false));
+    window.addEventListener('scroll', () => queue(false), { passive: true });
+    window.addEventListener('resize', () => queue(true));
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener('resize', () => queue(true)); // the keyboard opened or closed
+      window.visualViewport.addEventListener('scroll', () => queue(false));
+    }
+    const strip = $('#liveStrip');
+    strip.addEventListener('mousedown', (e) => e.preventDefault()); // the field keeps focus until the click
+    strip.addEventListener('click', () => {
+      document.activeElement.blur();
+      placeStrip();
+      const bar = $('.tpl-actionbar');
+      const under = getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0;
+      window.scrollBy(0, $('#stage').getBoundingClientRect().top - under - 8);
+    });
+  }
+
   // ── Start ──────────────────────────────────────────
 
   function init() {
@@ -4436,6 +4587,7 @@
     bindTabs();
     trackBarHeight();
     trackStageRoom();
+    bindStrip();
     drawVariants();
     drawSet();
     drawLayers();

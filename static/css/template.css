@@ -2116,3 +2116,94 @@ button.tpl-fleet-fact-link {
 .tpl-variant-list > li > .color-field {
   margin-top: var(--space-xs);
 }
+
+/* ── The live strip: the preview beside the field, on a phone ── */
+
+.tpl-strip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 40; /* over the action bar, which comes back when the field is left */
+  transform: translateY(var(--strip-top, 0)); /* iPhone Safari moves the page under the keyboard */
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: var(--space-xs) 12px;
+  height: var(--strip-h, 176px);
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-lg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tpl-strip-image {
+  grid-row: 1 / -1;
+  height: calc(var(--strip-h, 176px) - 17px);
+  max-width: 42vw;
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.tpl-strip-zoom {
+  position: relative;
+  grid-column: 2;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: repeating-conic-gradient(var(--ewok-checker-a) 0% 25%, var(--ewok-checker-b) 0% 50%) 50% / 16px 16px;
+}
+
+.tpl-strip-zoom img {
+  position: absolute;
+  max-width: none;
+}
+
+.tpl-strip-words {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space-sm);
+  font-size: 0.875rem;
+  line-height: 1.3;
+}
+
+.tpl-strip-zoom[hidden] + .tpl-strip-words {
+  grid-row: 1 / -1;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--space-xs);
+}
+
+#stripSay {
+  font-weight: 600;
+}
+
+.tpl-strip-go {
+  color: var(--color-text-muted);
+}
+
+/* The bar scrolls away under the strip: at large text it is the taller of the
+   two and would cover the field. Nothing moves, as sticky keeps its place. */
+.has-strip .tpl-actionbar {
+  position: static;
+}
+
+/* Tab and scroll-into-view stop below the strip, not under it. */
+.has-strip {
+  scroll-padding-top: calc(var(--strip-h, 176px) + 8px);
+}
+
+/* Safari zooms the page into a focused field whose text is under 16 px. */
+@media (max-width: 900px) {
+  #templateEditor :is(input, select, textarea) {
+    font-size: max(16px, 1rem);
+  }
+}

@@ -533,6 +533,12 @@
                     </div>
                 </aside>
             </div>
+            <!-- On a phone the preview is far below the fields: while one is edited, this strip shows it at the top. -->
+            <button type="button" class="tpl-strip" id="liveStrip" hidden>
+                <img id="stripImage" class="tpl-strip-image" alt="">
+                <span class="tpl-strip-zoom" id="stripZoom" hidden><img id="stripZoomImage" alt=""></span>
+                <span class="tpl-strip-words"><span id="stripSay"></span> <span class="tpl-strip-go">Full preview <i class="fas fa-chevron-down" aria-hidden="true"></i></span></span>
+            </button>
             <dialog class="tpl-downloads" id="downloadsDialog" aria-labelledby="downloadsHeading">
                 <div class="tpl-downloads-head">
                     <h2 id="downloadsHeading"><i class="fas fa-list" aria-hidden="true"></i> Downloads for JAWA</h2>
