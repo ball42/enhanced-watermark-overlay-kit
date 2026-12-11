@@ -74,14 +74,18 @@
   // kept, newest first, in DRAFTS_KEY). sessionStorage holds which draft this
   // tab is on and what it last wrote there, so a reload comes back to this
   // tab's design and says so when another tab changed it since. Leaving with
-  // edits not downloaded asks first.
+  // edits not downloaded asks first. More › Recent templates lists them; a
+  // removed one, and the eleventh, wait in REMOVED_KEY for KEEP_DAYS with
+  // their design under the same key, so Restore brings back every part of it.
 
   const LEGACY_DRAFT_KEY = 'ewok-template-draft'; // the one draft every tab shared, before drafts had ids
   const DRAFTS_KEY = 'ewok-drafts';
   const DRAFT_PREFIX = 'ewok-draft:';
+  const REMOVED_KEY = 'ewok-drafts-removed';
   const TAB_KEY = 'ewok-draft-tab';
   const DRAFTS_MAX = 10;
-  const REPLACE_CONFIRM = 'Start a new template? The current design is not saved unless you downloaded it.';
+  const DAY_MS = 24 * 3600 * 1000;
+  const KEEP_DAYS = 30;
   let dirty = false;
   let draftId = null; // this tab's draft; null for a new template not edited yet
   let draftRev = null; // what this tab last wrote to it
@@ -106,9 +110,20 @@
     }
   }
 
-  function readDraftList() {
-    const list = readStored(localStorage, DRAFTS_KEY);
+  function readEntries(key) {
+    const list = readStored(localStorage, key);
     return Array.isArray(list) ? list.filter((d) => d && typeof d.id === 'string') : [];
+  }
+
+  // Newest first: { id, name, at, thumb }, plus removedAt (and full, when ten
+  // newer designs pushed it out) for a removed one.
+  const readRemoved = () => readEntries(REMOVED_KEY);
+  const isRemoved = (id) => readRemoved().some((d) => d.id === id);
+
+  // A design in both lists (a write cut short) counts as removed.
+  function readDraftList() {
+    const gone = new Set(readRemoved().map((d) => d.id));
+    return readEntries(DRAFTS_KEY).filter((d) => !gone.has(d.id));
   }
 
   // A stored draft in the shape loadTemplate takes, or null.
@@ -140,24 +155,59 @@
   // An untouched new template has nothing to lose or keep.
   const untouched = () => !state.set && JSON.stringify(state.template) === JSON.stringify(newTemplate());
 
-  // Write this tab's draft at the front of the list; past DRAFTS_MAX the
-  // oldest go. Storage full: give up the older half and try once more.
-  function storeDraft(body) {
-    const list = readDraftList().filter((d) => d.id !== draftId);
-    list.unshift({ id: draftId, name: state.template.name || '', at: body.at, thumb: previewThumb() });
-    const write = (keep) => {
-      list.splice(keep).forEach((d) => localStorage.removeItem(draftKey(d.id)));
-      localStorage.setItem(draftKey(draftId), JSON.stringify(body));
-      localStorage.setItem(DRAFTS_KEY, JSON.stringify(list));
-    };
-    try {
-      write(DRAFTS_MAX);
-    } catch (err) {
+  function put(key, value) {
+    const text = JSON.stringify(value);
+    if (localStorage.getItem(key) !== text) localStorage.setItem(key, text);
+  }
+
+  // Write both lists; past DRAFTS_MAX the oldest drafts move to the removed
+  // ones. Whatever moves is in both lists in between, never in neither.
+  // Throws when the browser will not keep it.
+  function writeLists(list, removed, letGo = new Set()) {
+    list.splice(DRAFTS_MAX).forEach((d) => removed.unshift({ ...d, removedAt: Date.now(), full: true }));
+    const leaving = readRemoved().filter((d) => !letGo.has(d.id) && !removed.some((r) => r.id === d.id));
+    put(REMOVED_KEY, [...removed, ...leaving]);
+    put(DRAFTS_KEY, list);
+    if (leaving.length) put(REMOVED_KEY, removed);
+    if (!removed.length) localStorage.removeItem(REMOVED_KEY);
+  }
+
+  // Write this tab's draft: an edit puts it at the front of the list, and
+  // anything else leaves its place and time. Storage full: let go of removed
+  // designs, the oldest first, then of the older half of the drafts, and say so.
+  function storeDraft(body, edited) {
+    const list = readDraftList();
+    const removed = readRemoved().filter((d) => d.id !== draftId);
+    const at = list.findIndex((d) => d.id === draftId);
+    const was = at < 0 ? readRemoved().find((d) => d.id === draftId) : list[at];
+    const entry = { id: draftId, name: state.template.name || '', at: edited || !was ? Date.now() : was.at,
+      thumb: (was && was.thumb) || (shownDrawing === drawing() ? previewThumb() : '') };
+    if (at >= 0) list.splice(at, 1);
+    list.splice(edited || at < 0 ? 0 : at, 0, entry);
+    const least = Math.max(1, Math.ceil(list.length / 2));
+    const letGo = [];
+    for (;;) {
       try {
-        write(Math.max(1, Math.ceil(list.length / 2)));
-      } catch (again) { /* storage full or blocked: the tab still works */ }
+        put(draftKey(draftId), { ...body, at: entry.at });
+        writeLists(list, removed, new Set(letGo.map((d) => d.id)));
+        break;
+      } catch (err) {
+        const out = removed.pop() || (list.length > least ? list.pop() : null);
+        if (!out) return; // storage blocked, or full of other things: the tab still works
+        letGo.push(out);
+        try {
+          localStorage.removeItem(draftKey(out.id));
+        } catch (blocked) {
+          return;
+        }
+      }
+    }
+    if (letGo.length) {
+      ioStatus(`This browser's storage is full, so EWOK let go of ${inWords(letGo.map(draftName))} to keep this design.`);
     }
   }
+
+  const draftName = (d) => d.name || 'Untitled template';
 
   function saveDraft() {
     if (theirs) return; // held until Load or Keep mine, so neither tab's design is lost
@@ -165,9 +215,57 @@
       if (untouched()) return;
       draftId = newDraftId();
     }
-    draftRev = newDraftId();
-    storeDraft({ ...draftBody(), rev: draftRev, at: Date.now() });
+    const body = draftBody();
+    const kept = readDraft(draftId);
+    const same = Boolean(kept) && sameDesign(kept, body);
+    // Opening or reloading a design is not an edit: its place and time stay,
+    // and one removed in another tab stays removed.
+    if (same && (kept.active === body.active || isRemoved(draftId))) {
+      draftRev = kept.rev;
+    } else {
+      draftRev = newDraftId();
+      storeDraft({ ...body, rev: draftRev }, !same);
+    }
     rememberTab();
+  }
+
+  // What the preview draws, to tell whether the image shown is this design.
+  let shownDrawing = null;
+  const drawing = (t = previewable()) => JSON.stringify({ ...t, name: '' });
+
+  // The preview shows a new render: it is the design's thumbnail, unless the
+  // design changed meanwhile (its own render is on the way).
+  function keepThumb(rendered) {
+    shownDrawing = drawing(rendered);
+    if (!draftId || theirs || shownDrawing !== drawing()) return;
+    const list = readDraftList();
+    const entry = list.find((d) => d.id === draftId);
+    if (!entry) return;
+    entry.thumb = previewThumb();
+    try {
+      put(DRAFTS_KEY, list);
+    } catch (err) { /* storage full: the last thumbnail stays */ }
+  }
+
+  // Removed designs go for good after KEEP_DAYS, by their own date; one with
+  // no date stays. Nothing goes while the clock is over a day ahead of where
+  // it was when the page opened: a clock set wrong would take them all.
+  function sweepRemoved() {
+    if (Date.now() - (performance.timeOrigin + performance.now()) > DAY_MS) return;
+    const past = (d) => Number.isFinite(d.removedAt) && Date.now() - d.removedAt > KEEP_DAYS * DAY_MS;
+    dropForGood(readRemoved().filter(past).map((d) => d.id));
+  }
+
+  // Off the list first, then the design itself.
+  function dropForGood(ids) {
+    if (!ids.length) return true;
+    try {
+      writeLists(readDraftList(), readRemoved().filter((d) => !ids.includes(d.id)));
+      ids.forEach((id) => localStorage.removeItem(draftKey(id)));
+      return true;
+    } catch (err) {
+      return false;
+    }
   }
 
   // The one draft every tab shared before drafts had ids becomes the newest draft.
@@ -179,7 +277,7 @@
       const list = readDraftList();
       list.unshift({ id, name: old.template.name || '', at: Date.now(), thumb: '' });
       localStorage.setItem(draftKey(id), JSON.stringify({ ...old, rev: null }));
-      localStorage.setItem(DRAFTS_KEY, JSON.stringify(list.slice(0, DRAFTS_MAX)));
+      writeLists(list, readRemoved());
       localStorage.removeItem(LEGACY_DRAFT_KEY);
     } catch (err) { /* storage full or blocked: the old draft stays where it was */ }
   }
@@ -188,10 +286,11 @@
   // new tab, none when its last New template was not edited yet.
   function startingDraft() {
     adoptLegacyDraft();
+    sweepRemoved();
     const tab = readStored(sessionStorage, TAB_KEY);
     if (tab && typeof tab === 'object') {
       if (tab.id === null) return null;
-      const own = typeof tab.id === 'string' ? readDraft(tab.id) : null;
+      const own = typeof tab.id === 'string' && !isRemoved(tab.id) ? readDraft(tab.id) : null;
       if (own) return { id: tab.id, draft: own, elsewhere: own.rev !== tab.rev };
     }
     const newest = readDraftList().find((d) => readDraft(d.id));
@@ -199,20 +298,39 @@
   }
 
   function restoreDraft({ id, draft, elsewhere }) {
+    if (!showDraft(id, draft)) return;
+    const what = draft.canvases ? `Restored your last draft: a set of ${draft.canvases.length} canvases.`
+      : 'Restored your last draft.';
+    ioStatus(elsewhere ? `${what.slice(0, -1)}, as another tab last changed it.` : what);
+  }
+
+  // Put a kept design in the form. False when it could not be shown.
+  function showDraft(id, draft) {
     draftId = id;
+    let shown = true;
     try {
       loadTemplate(draft.template, draft.roleLabels, draft.canvases, draft.active);
-      const what = draft.canvases ? `Restored your last draft: a set of ${draft.canvases.length} canvases.`
-        : 'Restored your last draft.';
-      ioStatus(elsewhere ? `${what.slice(0, -1)}, as another tab last changed it.` : what);
     } catch (err) {
+      shown = false;
       draftId = null;
       loadTemplate(newTemplate());
-      ioStatus('Your last draft could not be opened, so this is a new template.');
+      ioStatus('That draft could not be opened, so this is a new template.');
     }
     dirty = false; // it is kept in this browser; nothing new to lose yet
     resetHistory();
+    return shown;
   }
+
+  // New template and Open ask first. The design is safe when its draft holds
+  // all of it; it is not while another tab's change waits, or when this
+  // browser would not keep it.
+  const currentKept = () => {
+    const kept = draftId && !theirs && !isRemoved(draftId) && readDraft(draftId);
+    return Boolean(kept) && sameDesign(kept, draftBody());
+  };
+  const replaceConfirm = () => confirm(currentKept()
+    ? 'Start a new template? The current design stays in Recent templates, under More.'
+    : 'Start a new template? The current design is not saved unless you downloaded it.');
 
   // The form moves to another design (New template, Open): this one stays a
   // draft of its own, and the next edit starts a new one.
@@ -228,10 +346,25 @@
     $('#draftConflict').hidden = true;
   }
 
+  function keepMine() {
+    settleTheirs();
+    draftId = newDraftId();
+    saveDraft();
+  }
+
   // Another tab wrote this tab's draft. The same design needs nothing;
   // a different one waits on Load or Keep mine.
   function bindDrafts() {
     window.addEventListener('storage', (e) => {
+      if (e.key === DRAFTS_KEY || e.key === REMOVED_KEY) {
+        if ($('#recentDialog').open) drawRecent();
+        const was = parseJson(e.oldValue);
+        if (e.key === REMOVED_KEY && draftId && isRemoved(draftId)
+          && !(Array.isArray(was) && was.some((d) => d && d.id === draftId))) {
+          ioStatus('This design was removed in another tab. Your next edit puts it back.');
+        }
+        return;
+      }
       if (!draftId || e.key !== draftKey(draftId)) return;
       const other = parseDraft(parseJson(e.newValue));
       if (!other) return;
@@ -255,9 +388,7 @@
       $('#tplName').focus();
     });
     $('#draftKeep').addEventListener('click', () => {
-      settleTheirs();
-      draftId = newDraftId();
-      saveDraft();
+      keepMine();
       ioStatus("Kept your design as a separate draft. The other tab's design is kept too.");
       $('#tplName').focus();
     });
@@ -476,6 +607,8 @@
       img.src = render.image;
       img.alt = render.description || 'Rendered wallpaper preview';
       img.hidden = false;
+      shownDrawing = null; // until it is decoded
+      img.decode().then(() => keepThumb(sent.template), () => {}); // replaced by a newer render: that one keeps its own
       $('.tpl-preview').classList.remove('is-stale');
       state.contrastFixes = render.contrast || [];
       state.preflight = { rendered: true, target: body.target, warnings: render.warnings, kinds: render.kinds || [] };
@@ -3958,7 +4091,7 @@
     });
     $('#newTemplate').addEventListener('click', () => {
       // An untouched new template has nothing to lose, so it needs no confirm.
-      if (!untouched() && !confirm(REPLACE_CONFIRM)) return;
+      if (!untouched() && !replaceConfirm()) return;
       leaveDraft();
       loadTemplate(newTemplate());
       dirty = false;
@@ -3970,7 +4103,7 @@
       if (!file) return;
       // Asked before anything is posted, so Cancel changes nothing: not the
       // form, the draft or the asset library.
-      if (!untouched() && !confirm(REPLACE_CONFIRM)) return;
+      if (!untouched() && !replaceConfirm()) return;
       let body;
       try {
         const sent = await postImport(file);
@@ -4308,8 +4441,12 @@
     const d = new Date(at);
     const today = new Date();
     if (d.toDateString() === today.toDateString()) return `Today ${clock(at)}`;
-    return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${clock(at)}`;
+    today.setDate(today.getDate() - 1);
+    if (d.toDateString() === today.toDateString()) return `Yesterday, ${clock(at)}`;
+    return `${day(at)}, ${clock(at)}`;
   }
+
+  const day = (at) => new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' });
 
   function drawDownloads() {
     const list = readDownloads();
@@ -4369,6 +4506,198 @@
       }
       drawDownloads();
     });
+  }
+
+  // ── Recent templates: every design kept in this browser ──
+
+  const rowButton = (kind, iconName, text, label, run) => {
+    const b = el('button', `rb-btn rb-btn--sm ${kind}`);
+    b.type = 'button';
+    if (iconName) b.append(icon(iconName), ' ');
+    b.append(el('span', '', text));
+    b.setAttribute('aria-label', label);
+    b.addEventListener('click', run);
+    return b;
+  };
+
+  function rowThumb(src) {
+    const thumb = el('div', 'tpl-download-thumb');
+    if (src) {
+      const img = el('img');
+      img.src = src;
+      img.alt = '';
+      thumb.append(img);
+    } else thumb.append(icon('fa-image'));
+    return thumb;
+  }
+
+  // One row of a removed list, for designs and for assets: what it is, when
+  // it goes for good, Restore, and Delete forever.
+  function removedRow({ thumb, name, how, goes, restore, forget }) {
+    const li = el('li', 'tpl-download');
+    const what = el('div', 'tpl-download-what');
+    what.append(el('strong', 'tpl-download-file', name), el('span', 'tpl-download-when', how),
+      el('span', 'tpl-download-when', goes ? `Goes for good ${day(goes)}` : 'Kept until you delete it'));
+    const acts = el('div', 'tpl-row-acts');
+    acts.append(rowButton('rb-btn--outline ewok-btn--neutral', 'fa-rotate-left', 'Restore', `Restore ${name}`, restore),
+      rowButton('rb-btn--outline ewok-btn--danger', 'fa-trash', 'Delete forever', `Delete ${name} forever`, forget));
+    li.append(thumb, what, acts);
+    return li;
+  }
+
+  let justRemoved = null; // { id, index }: the row that says so, with Undo, where the design was
+
+  const count = (n, word) => `${n} ${word}${n === 1 ? '' : word.endsWith('s') ? 'es' : 's'}`;
+
+  function draftContents(draft) {
+    const roles = Object.keys((draft.template.roles || {}).variants || {}).length;
+    return [count(draft.template.layers.length, 'layer'), roles && count(roles, 'role'),
+      draft.canvases && count(draft.canvases.length, 'canvas')].filter(Boolean).join(', ');
+  }
+
+  function recentRow(d, draft) {
+    const name = draftName(d);
+    const current = d.id === draftId;
+    const li = el('li', 'tpl-download');
+    const what = el('div', 'tpl-download-what');
+    what.append(el('strong', 'tpl-download-file', name),
+      el('span', 'tpl-download-when', `Edited ${when(d.at)} · ${draftContents(draft)}`));
+    li.append(rowThumb(d.thumb), what);
+    if (current) {
+      li.classList.add('is-current');
+      li.setAttribute('aria-current', 'true');
+      const tag = el('span', 'tpl-recent-now');
+      tag.append(icon('fa-pen'), ' Editing now in this tab');
+      what.append(tag);
+      return li;
+    }
+    const acts = el('div', 'tpl-row-acts');
+    const remove = rowButton('rb-btn--ghost tpl-recent-remove', 'fa-trash', 'Remove', `Remove ${name}`, () => removeRecent(d.id));
+    remove.title = 'Remove';
+    acts.append(rowButton('rb-btn--outline ewok-btn--neutral', null, 'Open', `Open ${name}`, () => openRecent(d.id)), remove);
+    li.append(acts);
+    return li;
+  }
+
+  // focus: the aria-label of the button to land on, else the one that had it.
+  function drawRecent(focus = document.activeElement && document.activeElement.getAttribute('aria-label')) {
+    const list = readDraftList().map((d) => [d, readDraft(d.id)]).filter(([, draft]) => draft);
+    const removed = readRemoved().filter((d) => readDraft(d.id));
+    const rows = list.map(([d, draft]) => recentRow(d, draft));
+    const undo = justRemoved && removed.find((d) => d.id === justRemoved.id);
+    if (undo) {
+      const li = el('li', 'tpl-download tpl-recent-undo');
+      li.append(el('span', '', `Removed ${draftName(undo)}.`),
+        rowButton('rb-btn--outline ewok-btn--neutral', 'fa-rotate-left', 'Undo', `Undo removing ${draftName(undo)}`,
+          () => restoreRecent(undo.id)));
+      rows.splice(justRemoved.index, 0, li);
+    }
+    if (!rows.length) {
+      rows.push(el('li', 'tpl-downloads-empty', 'No templates kept in this browser yet. Each design you edit is added here.'));
+    }
+    $('#recentList').replaceChildren(...rows);
+    $('#recentRemoved').hidden = !removed.length;
+    $('#recentRemovedCount').textContent = removed.length;
+    $('#recentRemovedList').replaceChildren(...removed.map((d) => removedRow({
+      thumb: rowThumb(d.thumb),
+      name: draftName(d),
+      how: `${d.full ? 'Ten newer designs took its place' : 'Removed'}${Number.isFinite(d.removedAt) ? ` ${when(d.removedAt)}` : ''}`,
+      goes: Number.isFinite(d.removedAt) ? d.removedAt + KEEP_DAYS * DAY_MS : null,
+      restore: () => restoreRecent(d.id),
+      forget: () => forgetRecent(d.id),
+    })));
+    if (focus) {
+      const to = [...$('#recentDialog').querySelectorAll('button[aria-label]')].find((b) => b.getAttribute('aria-label') === focus);
+      (to || $('#recentClose')).focus();
+    }
+  }
+
+  const recentSay = (text) => { $('#recentStatus').textContent = text; };
+  const NOT_KEPT = "this browser's storage is full or blocked.";
+
+  function removeRecent(id) {
+    const list = readDraftList();
+    const index = list.findIndex((d) => d.id === id);
+    if (index < 0) { drawRecent(); return; } // removed in another tab already
+    const [d] = list.splice(index, 1);
+    recentSay('');
+    try {
+      writeLists(list, [{ ...d, removedAt: Date.now() }, ...readRemoved()]);
+    } catch (err) {
+      recentSay(`Not removed: ${NOT_KEPT}`);
+      return;
+    }
+    justRemoved = { id, index };
+    drawRecent(`Undo removing ${draftName(d)}`);
+  }
+
+  // Back to its own place, by when it was last edited. With ten kept already,
+  // the oldest of the others moves to the removed ones instead.
+  function restoreRecent(id) {
+    const gone = readRemoved();
+    const found = gone.find((d) => d.id === id);
+    if (!found) { drawRecent(); return; }
+    const { removedAt, full, ...entry } = found;
+    const removed = gone.filter((d) => d.id !== id);
+    const list = readDraftList();
+    const at = list.findIndex((d) => !(d.at > entry.at));
+    list.splice(at < 0 ? list.length : at, 0, entry);
+    let moved = null;
+    if (list.length > DRAFTS_MAX) {
+      moved = list.filter((d) => d.id !== id && d.id !== draftId).pop();
+      list.splice(list.indexOf(moved), 1);
+      removed.unshift({ ...moved, removedAt: Date.now(), full: true });
+    }
+    try {
+      writeLists(list, removed);
+    } catch (err) {
+      recentSay(`Not restored: ${NOT_KEPT}`);
+      return;
+    }
+    if (justRemoved && justRemoved.id === id) justRemoved = null;
+    recentSay(`Restored ${draftName(entry)}.${moved ? ` ${draftName(moved)} moved to Recently removed: ten are kept here.` : ''}`);
+    drawRecent(`Open ${draftName(entry)}`);
+  }
+
+  function forgetRecent(id) {
+    const d = readRemoved().find((r) => r.id === id);
+    if (!d) { drawRecent(); return; }
+    if (!confirm(`Delete ${draftName(d)} forever? It can't be brought back.`)) return;
+    recentSay(dropForGood([id]) ? `Deleted ${draftName(d)} forever.` : `Not deleted: ${NOT_KEPT}`);
+    drawRecent();
+  }
+
+  // Show a kept design in this tab. The one on screen stays in the list, so
+  // nothing is asked unless this browser could not keep it.
+  function openRecent(id) {
+    const draft = readDraft(id);
+    if (!draft) { drawRecent(); return; }
+    if (theirs) keepMine(); // edits held for Load or Keep mine
+    const kept = currentKept();
+    if (!kept && !untouched() && !replaceConfirm()) return;
+    const left = kept ? draftName(state.template) : null;
+    const name = draftName(draft.template);
+    $('#recentDialog').close('opened');
+    leaveDraft();
+    if (showDraft(id, draft)) ioStatus(`Opened ${name}.${left ? ` ${left} is kept in Recent templates.` : ''}`);
+  }
+
+  function bindRecent() {
+    const dialog = $('#recentDialog');
+    $('#showRecent').addEventListener('click', () => {
+      sweepRemoved();
+      justRemoved = null;
+      recentSay('');
+      drawRecent(null);
+      $('#recentRemoved').open = false;
+      dialog.returnValue = '';
+      dialog.showModal();
+    });
+    $('#recentClose').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); }); // the backdrop
+    // On to the opened design, or back to More: the item that opened the
+    // dialog is in its closed menu.
+    dialog.addEventListener('close', () => $(dialog.returnValue === 'opened' ? '#tplName' : '#moreActions > summary').focus());
   }
 
   // ── Preview tabs and layout ─────────────────────────
@@ -4589,6 +4918,7 @@
     bindFleet();
     bindPreflight();
     bindDownloads();
+    bindRecent();
     bindDrafts();
     bindTabs();
     trackBarHeight();

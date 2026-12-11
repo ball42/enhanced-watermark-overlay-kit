@@ -27,7 +27,7 @@ EWOK is a single Flask process that runs on one person's computer. It has two pa
 
 ## The two modes
 
-**Template designer (`/template`)** is the main tool. A template is a JSON document: a canvas, a background, and an ordered list of layers (text, QR code, image, panel) that contain `{{variables}}` such as `{{device_name}}`. The browser holds the template and sends it to `/api/template/preview`. The server validates it, renders it with `wallrender` against sample devices, and returns PNG data URLs plus lint warnings. Nothing about the template is stored on the server, except images added to the asset library. The browser keeps a draft so a reload does not lose work.
+**Template designer (`/template`)** is the main tool. A template is a JSON document: a canvas, a background, and an ordered list of layers (text, QR code, image, panel) that contain `{{variables}}` such as `{{device_name}}`. The browser holds the template and sends it to `/api/template/preview`. The server validates it, renders it with `wallrender` against sample devices, and returns PNG data URLs plus lint warnings. Nothing about the template is stored on the server, except images added to the asset library. The browser keeps the last 10 designs as drafts (More › Recent templates), so a reload does not lose work; a removed one waits 30 days.
 
 **Photo editor (`/`)** is the original tool. The browser uploads one image to `/api/upload`; `/api/process` applies the requested adjustments, overlays, background and resize with Pillow and writes a result file; `/api/preview/...` and `/api/download/...` serve it back.
 

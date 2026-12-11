@@ -1953,6 +1953,57 @@ button.tpl-fleet-fact-link {
   text-align: right;
 }
 
+/* ── Recent templates, and the removed lists ───── */
+
+.tpl-row-acts {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.tpl-row-acts .rb-btn,
+.tpl-recent-undo .rb-btn {
+  min-height: 44px;
+}
+
+/* The design in this tab: the words say so; the bar and tint add weight. */
+.tpl-download.is-current {
+  padding: var(--space-sm);
+  border-left: 3px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-light);
+}
+
+.tpl-recent-now {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.tpl-recent-undo {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.tpl-removed {
+  border-top: 1px solid var(--color-border);
+}
+
+.tpl-removed > summary {
+  padding: 12px 0;
+  min-height: 44px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tpl-removed .tpl-download {
+  flex-wrap: wrap;
+}
+
+.tpl-removed .tpl-download-what {
+  flex-basis: 12rem;
+}
+
 /* ── Template sets: canvas tabs, twin frames, linked or own ── */
 
 .tpl-canvas-bar {
