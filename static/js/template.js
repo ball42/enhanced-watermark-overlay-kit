@@ -593,7 +593,18 @@
         return;
       }
       if (resp.ok) recheckedLibrary = false;
+      if (resp.status >= 500) {
+        // EWOK itself failed (its details are in its own log): not the
+        // template's fault, and worth another go.
+        notRendered('EWOK had a problem making the preview, so this design was not checked.');
+        setStatus('Not rendered: EWOK had a problem making the preview. Choose Try again; if it keeps happening, restart EWOK.');
+        announcePreview('Preview not rendered: EWOK had a problem making the preview. Try again is next to the status.');
+        state.preflight = { rendered: false, failed: true };
+        drawPreflight();
+        return;
+      }
       if (!resp.ok) {
+        showRetry(false);
         $('#downloadPreview').disabled = true; // the image shown is out of date
         state.contrastFixes = [];
         state.preflight = { rendered: false };
@@ -615,6 +626,7 @@
       shownDrawing = null; // until it is decoded
       img.decode().then(() => keepThumb(sent.template), () => {}); // replaced by a newer render: that one keeps its own
       $('.tpl-preview').classList.remove('is-stale');
+      showRetry(false);
       state.contrastFixes = render.contrast || [];
       state.preflight = { rendered: true, target: body.target, warnings: render.warnings, kinds: render.kinds || [] };
       showWarnings(render.warnings, null, inSet() ? `No warnings on ${activeEntry().label}.` : null);
@@ -640,15 +652,49 @@
       drawPreflight();
     } catch (err) {
       if (err.name !== 'AbortError') {
-        $('#downloadPreview').disabled = true;
-        stripOutcome('offline');
-        setStatus('Not rendered: could not reach EWOK.');
-        announcePreview('Preview not rendered: could not reach EWOK.');
+        notRendered('EWOK is not running, so this design was not checked.');
+        const cmd = document.createElement('code');
+        cmd.textContent = 'uv run ewok';
+        $('#previewStatus').replaceChildren('Not rendered: EWOK is not running. Start it with ', cmd,
+          ' in a terminal, then choose Try again. The last preview stays below, dimmed.');
+        announcePreview('Preview not rendered: EWOK is not running. Start it with uv run ewok, then choose Try again.');
         state.preflight = { rendered: false, offline: true };
         drawPreflight();
       }
     }
   }
+
+  // A render EWOK could not answer: the last picture stays, dimmed, and
+  // the badge and the Warnings tab say it was not rendered rather than
+  // keeping the last render's "No warnings".
+  function notRendered(why) {
+    $('#downloadPreview').disabled = true; // the image shown is out of date
+    $('.tpl-preview').classList.add('is-stale');
+    state.contrastFixes = [];
+    showWarnings([why], null, null, true);
+    setWarningCount(1, 'Not rendered', true);
+    stripOutcome('offline');
+    showRetry(true);
+  }
+
+  // Try again beside the status line: shown when EWOK did not answer or
+  // failed, hidden once a render gets an answer. Focus on it moves to the
+  // status line, so it is not dropped on the page.
+  function showRetry(show) {
+    const btn = $('#previewRetry');
+    if (!show && !btn.hidden && document.activeElement === btn) $('#previewStatus').focus();
+    btn.hidden = !show;
+  }
+
+  function retryPreview() {
+    clearTimeout(previewTimer);
+    renderPreview();
+  }
+
+  // Back on a tab that last found EWOK stopped: try once, as Try again would.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && state.preflight && (state.preflight.offline || state.preflight.failed)) retryPreview();
+  });
 
   // What the preview shows: the picked sample device and role, in words.
   function previewSubject() {
@@ -691,7 +737,7 @@
     el.classList.toggle('warn', n > 0 && !blocked);
     el.classList.toggle('rb-badge--warn', n > 0 && !blocked);
     el.classList.toggle('rb-badge--danger', blocked);
-    el.classList.toggle('rb-badge--ok', n === 0);
+    el.classList.toggle('rb-badge--ok', n === 0 && !blocked);
     el.replaceChildren(icon, ` ${text || (n ? `${n} warning${n > 1 ? 's' : ''}` : 'No warnings')}`);
     $('#tabWarnings').textContent = n ? `Warnings (${n})` : 'Warnings';
   }
@@ -4142,6 +4188,7 @@
     });
     // The full-size render as a lossless PNG (the preview shown over a photo
     // is a JPEG), without the boxes and safe areas drawn over it.
+    $('#previewRetry').addEventListener('click', retryPreview);
     $('#downloadPreview').addEventListener('click', async () => {
       if (!state.lastRendered || $('#downloadPreview').disabled) return;
       try {
@@ -4369,8 +4416,11 @@
     if (!p) {
       lines.push({ state: 'info', text: 'Waiting for the first render' });
     } else if (!p.rendered) {
-      lines.push({ state: 'fail', text: p.offline ? 'Not rendered: could not reach EWOK' : 'Not rendered: the template has problems',
-        action: p.offline ? null : ['Show', showWarningsTab] });
+      lines.push({ state: 'fail',
+        text: p.offline ? 'Not rendered: EWOK is not running (start it with uv run ewok)'
+          : p.failed ? 'Not rendered: EWOK had a problem making the preview'
+            : 'Not rendered: the template has problems',
+        action: p.offline || p.failed ? ['Try again', retryPreview] : ['Show', showWarningsTab] });
     } else if (p.target.renders) {
       lines.push({ state: 'ok', text: `Renders on JAWA's wallrender ${p.target.version}` });
     } else {
@@ -4894,7 +4944,7 @@
     } else {
       const icon = el('i', stripState === 'busy' ? 'fas fa-rotate' : 'fas fa-circle-xmark');
       icon.setAttribute('aria-hidden', 'true');
-      $('#stripSay').replaceChildren(icon, stripState === 'busy' ? ' Updating…' : ' Not rendered: no answer from EWOK');
+      $('#stripSay').replaceChildren(icon, stripState === 'busy' ? ' Updating…' : ' Not rendered: EWOK is not running');
     }
     drawStripZoom();
   }

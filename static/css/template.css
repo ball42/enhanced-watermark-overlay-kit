@@ -1656,6 +1656,25 @@ button.tpl-fleet-fact-link {
   margin: var(--space-md) 0 0;
 }
 
+/* ── Try again under the preview status ────────── */
+
+.tpl-retry {
+  margin-bottom: var(--space-sm);
+}
+
+.tpl-preview .tpl-status:focus {
+  outline: none;
+}
+
+.tpl-preview .tpl-status:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.tpl-preview .tpl-status code {
+  font-size: 0.95em;
+}
+
 /* ── The asset message line's Undo ─────────────── */
 
 .tpl-status-action {

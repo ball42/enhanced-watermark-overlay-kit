@@ -458,7 +458,8 @@
                             <select id="previewRole"></select>
                         </div>
                     </div>
-                    <p id="previewStatus" class="tpl-status">Waiting for the first render…</p>
+                    <p id="previewStatus" class="tpl-status" tabindex="-1">Waiting for the first render…</p>
+                    <button type="button" class="rb-btn rb-btn--outline rb-btn--sm tpl-retry" id="previewRetry" hidden><i class="fas fa-rotate-right" aria-hidden="true"></i> Try again</button>
                     <!-- The one live region for the preview: it speaks only when the outcome changes. -->
                     <p id="previewAnnounce" class="visually-hidden" role="status" aria-atomic="true"></p>
                     <div class="tpl-preview-frame" id="frames">
