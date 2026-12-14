@@ -108,6 +108,9 @@ STRESS_WIDTH = 480
 # Full colour resolution (no 4:2:0 subsampling) keeps small coloured text
 # sharp at that size, for about 140 KB over a grainy photo.
 STRESS_JPEG = {"quality": 85, "subsampling": 0}
+# A device check's thumbnail over a photo: a 240 px JPEG is about 12 KB, where
+# the PNG was about 170 KB, and 200 devices sit in the page at once.
+THUMB_JPEG_QUALITY = 85
 
 
 def _over_photo(template, values):
@@ -424,7 +427,8 @@ def preview_batch():
                 elif k == 0:
                     first_thumb = _thumb(image)
             thumb = thumb or (first_thumb, 0)  # no canvas warns: the first canvas
-            result = {"label": str(label), "thumb": _png_data_url(thumb[0])}
+            photo = _over_photo(canvases[thumb[1]]["template"], values)
+            result = {"label": str(label), "thumb": _data_url(thumb[0], photo, THUMB_JPEG_QUALITY)}
             if has_set:
                 f, k = smallest or (None, None)
                 result.update({

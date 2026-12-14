@@ -73,6 +73,33 @@ def test_stress_renders_on_a_colour_stay_png_and_small(client):
 DEVICES = [{"device_name": f"Room {n} iPad", "serial_number": f"SER{n:05d}"} for n in range(10)]
 
 
+def test_a_device_check_of_10_over_a_photo_is_under_300_kb(client):
+    add_photo(client)
+    resp = client.post("/api/template/preview-batch", json={"template": PHOTO_TEMPLATE, "devices": DEVICES})
+    assert resp.status_code == 200
+    assert len(resp.get_data()) < 300_000
+    for result in resp.get_json()["results"]:
+        assert result["thumb"].startswith("data:image/jpeg;base64,")
+        with decode(result["thumb"]) as img:
+            assert img.width <= template_api.THUMB_WIDTH
+
+
+def test_a_device_thumbnail_over_a_photo_still_shows_the_photo_and_text(client):
+    add_photo(client)
+    result = client.post("/api/template/preview-batch", json={
+        "template": PHOTO_TEMPLATE, "devices": DEVICES[:1]}).get_json()["results"][0]
+    full = _render(PHOTO_TEMPLATE, DEVICES[0], folder_assets(config.TEMPLATE_ASSETS_FOLDER))[0]
+    with decode(result["thumb"]) as thumb:
+        assert mean_diff(thumb, template_api._thumb(full)) < 4
+
+
+def test_a_device_thumbnail_on_a_colour_stays_png(client):
+    template = dict(PHOTO_TEMPLATE, background={"color": "#0B2545"})
+    result = client.post("/api/template/preview-batch", json={
+        "template": template, "devices": DEVICES[:1]}).get_json()["results"][0]
+    assert result["thumb"].startswith("data:image/png;base64,")
+
+
 def test_a_device_check_decodes_the_photo_background_once(client, opened):  # noqa: F811
     add_photo(client)
     template_api.ASSET_CACHE.clear()
