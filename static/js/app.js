@@ -296,6 +296,32 @@
 
   // ── Process Image ───────────────────────────
 
+  // The settings on screen, for a preview or a Download.
+  function currentSettings() {
+    const data = {
+      filename: currentFilename,
+      opacity: parseInt($('#opacity').value, 10),
+      saturation: parseInt($('#saturation').value, 10),
+      resize: parseInt($('#resize').value, 10),
+      brightness: parseInt($('#brightness').value, 10),
+      contrast: parseInt($('#contrast').value, 10),
+      blur_sharpen: parseInt($('#blurSharpen').value, 10),
+      rotation: parseInt($('#rotation').value, 10),
+      text_overlays: getTextOverlays(),
+      image_overlays: getImageOverlays(),
+      background: getBackgroundConfig(),
+      watermark: getWatermarkConfig(),
+      output_format: $('#outputFormat').value,
+    };
+
+    if ($('#wallpaperMode').checked) {
+      data.wallpaper_mode = true;
+      data.wallpaper_preset = $('#wallpaperPreset').value;
+      data.fit_mode = $('#fitMode').value;
+    }
+    return data;
+  }
+
   async function processImage() {
     if (!currentFilename) return;
     clearTimeout(previewTimer);
@@ -314,28 +340,12 @@
     showStatus('Updating preview\u2026', 'info');
 
     const data = {
-      filename: currentFilename,
-      opacity: parseInt($('#opacity').value, 10),
-      saturation: parseInt($('#saturation').value, 10),
-      resize: parseInt($('#resize').value, 10),
-      brightness: parseInt($('#brightness').value, 10),
-      contrast: parseInt($('#contrast').value, 10),
-      blur_sharpen: parseInt($('#blurSharpen').value, 10),
-      rotation: parseInt($('#rotation').value, 10),
-      text_overlays: getTextOverlays(),
-      image_overlays: getImageOverlays(),
-      background: getBackgroundConfig(),
-      watermark: getWatermarkConfig(),
-      output_format: $('#outputFormat').value,
+      ...currentSettings(),
+      // Screen sized: Download asks for the full-size result.
+      preview: true,
       // The server removes the result this render replaces.
       previous_filename: processedFilename,
     };
-
-    if ($('#wallpaperMode').checked) {
-      data.wallpaper_mode = true;
-      data.wallpaper_preset = $('#wallpaperPreset').value;
-      data.fit_mode = $('#fitMode').value;
-    }
 
     try {
       const reply = await callEwok('/api/process', {
@@ -392,10 +402,36 @@
 
   // ── Download ────────────────────────────────
 
-  function downloadImage() {
-    if (processedFilename) {
-      window.open('/api/download/' + processedFilename, '_blank');
+  // The preview is screen sized, so Download asks for the full-size result
+  // of the settings on screen now, then saves it.
+  async function downloadImage() {
+    if (!currentFilename || !processedFilename) return;
+    setLoading(downloadBtn, true);
+    showStatus('Making the full-size image\u2026', 'info');
+    let reply;
+    try {
+      reply = await callEwok('/api/process', {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(currentSettings()),
+      });
+    } catch (err) {
+      console.error(err);
+      reply = { ok: false, error: UNEXPECTED };
     }
+    setLoading(downloadBtn, false);
+    if (!reply.ok) {
+      showStatus('Not downloaded: ' + reply.error, 'error');
+      showToast('Not downloaded: ' + reply.error, 'error');
+      return;
+    }
+    const link = document.createElement('a');
+    link.href = '/api/download/' + reply.body.processed_filename;
+    link.download = '';
+    document.body.append(link);
+    link.click();
+    link.remove();
+    const { width, height } = reply.body.dimensions;
+    showStatus(`Downloaded — ${width}\u00d7${height}`, 'success');
   }
 
   // ── Reset ───────────────────────────────────
