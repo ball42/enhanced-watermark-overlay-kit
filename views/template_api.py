@@ -101,15 +101,43 @@ def _png_data_url(image):
 # 1.2 MB and 16 ms for a grainy 1290x2796 photo); Download preview fetches the
 # lossless PNG from /preview.png instead.
 PREVIEW_JPEG_QUALITY = 82
+# The stress renders (long, empty, each role) sit in a two-column grid about
+# 240 CSS px wide, so each is sent at most this wide: 2x for a sharp screen.
+# A full 1290x2796 copy of each was 4.5 MB per edit over a photo.
+STRESS_WIDTH = 480
+# Full colour resolution (no 4:2:0 subsampling) keeps small coloured text
+# sharp at that size, for about 140 KB over a grainy photo.
+STRESS_JPEG = {"quality": 85, "subsampling": 0}
+
+
+def _over_photo(template, values):
+    """Whether this render's background is an asset (a photo), for these values' role."""
+    resolved, _ = resolve(template, values)
+    return "asset" in (resolved.get("background") or {})
+
+
+def _data_url(image, photo, quality=PREVIEW_JPEG_QUALITY, **jpeg):
+    """PNG for flat colour and sharp text; JPEG over a photo, which PNG cannot
+    compress."""
+    if not photo:
+        return _png_data_url(image)
+    buffer = io.BytesIO()
+    image.convert("RGB").save(buffer, "JPEG", quality=quality, **jpeg)
+    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 def _preview_data_url(image, template, values):
-    resolved, _ = resolve(template, values)
-    if "asset" not in (resolved.get("background") or {}):
-        return _png_data_url(image)
-    buffer = io.BytesIO()
-    image.convert("RGB").save(buffer, "JPEG", quality=PREVIEW_JPEG_QUALITY)
-    return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+    return _data_url(image, _over_photo(template, values))
+
+
+def _shrunk(image, width):
+    """The image at most width wide, same shape."""
+    if image.width <= width:
+        return image
+    height = max(1, round(image.height * width / image.width))
+    # reducing_gap=1.0: a block average down to about twice the size first
+    # (as _thumb does), then LANCZOS; a third of the time of LANCZOS alone.
+    return image.resize((width, height), Image.LANCZOS, reducing_gap=1.0)
 
 
 MAX_DEVICES = 20
@@ -144,12 +172,18 @@ def _describe(template, values, size, hidden):
     return f"{head}: {', '.join(parts)}" if parts else f"{head} with no text or QR"
 
 
-def _render_one(template, values, assets, label, devices=(), screen="lock"):
+def _render_one(template, values, assets, label, devices=(), screen="lock", width=None):
     # render_with_lint(), keeping the text fits so low contrast can carry its fix.
+    # Lint, contrast and the description read the full render; only the
+    # image sent is shrunk to width.
     image, missing, fits, hidden, qrs = _render(template, values, assets, fits=[], hidden=[], qrs=[],
                                                 cache=ASSET_CACHE)
     warnings = _lint_warnings(template, values, assets, image, missing, fits, hidden, qrs)
-    return {"label": label, "image": _preview_data_url(image, template, values),
+    if width:
+        shown = _data_url(_shrunk(image, width), _over_photo(template, values), **STRESS_JPEG)
+    else:
+        shown = _preview_data_url(image, template, values)
+    return {"label": label, "image": shown,
             "description": _describe(template, values, image.size, hidden),
             "warnings": warnings, "kinds": [warning_kind(w) for w in warnings],
             "contrast": _contrast_fixes(fits, image.height),
@@ -214,7 +248,8 @@ def preview():
         # Each role variant with the sample device, as `wallrender preview --stress` does.
         variants += [(f"role {key}", dict(values, role=key)) for key in role_keys(template)]
     try:
-        renders = [_render_one(template, v, assets, label, devices if label == "sample" else (), screen)
+        renders = [_render_one(template, v, assets, label, devices, screen) if label == "sample"
+                   else _render_one(template, v, assets, label, width=STRESS_WIDTH)
                    for label, v in variants]
     except TemplateError as err:
         return jsonify({"problems": err.problems}), 422
