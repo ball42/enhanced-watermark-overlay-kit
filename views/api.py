@@ -18,6 +18,12 @@ logger = logging.getLogger(__name__)
 
 MAX_PHOTO_PIXELS = 40_000_000  # same budget as wallrender's canvas
 RESIZE_RANGE = (10, 400)  # percent, as the slider offers
+# The live preview (`preview: true`) is the full result made at most this
+# long on its longer side: the preview box is under 1000 CSS px wide, so 1600
+# is sharp at 2x. A 12 MP photo's full PNG took about 0.35 s to encode and
+# 15 MB to send on every slider move; Download asks for the full result.
+PREVIEW_SIDE = 1600
+PREVIEW_JPEG_QUALITY = 85
 
 # Upload names are "<uuid4>_<name>" (upload_file below).
 UPLOAD_NAME = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_')
@@ -122,6 +128,31 @@ def remove_previous_result(previous, output_path):
         os.remove(path)
     except OSError:
         pass  # already gone (cleanup, or a second tab)
+
+
+def screen_sized(img):
+    """The image at most PREVIEW_SIDE on its longer side, same shape."""
+    if max(img.size) <= PREVIEW_SIDE:
+        return img
+    img = img.copy()
+    img.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE), Image.Resampling.LANCZOS, reducing_gap=3.0)
+    return img
+
+
+def save_preview(img):
+    """Save the live preview: screen sized, a PNG while any of it is
+    see-through (the checkerboard shows through), else a JPEG.
+    Returns (filename, path)."""
+    img = screen_sized(img)
+    see_through = img.mode == 'RGBA' and img.getextrema()[3][0] < 255
+    ext = '.png' if see_through else '.jpg'
+    name = f"processed_{uuid.uuid4()}{ext}"
+    path = os.path.join(temp_folder(), name)
+    if see_through:
+        img.save(path, 'PNG')
+    else:
+        img.convert('RGB').save(path, 'JPEG', quality=PREVIEW_JPEG_QUALITY)
+    return name, path
 
 
 @api_bp.route('/process', methods=['POST'])
@@ -248,27 +279,33 @@ def process_image():
             }
             pil_format, ext = format_map.get(output_format, ('PNG', '.png'))
 
-            output_filename = f"processed_{uuid.uuid4()}{ext}"
-            output_path = os.path.join(temp_folder(), output_filename)
-
+            size = result_img.size  # what the page reports, preview or not
             # JPEG doesn't support alpha — convert to RGB
-            if pil_format == 'JPEG':
-                if result_img.mode == 'RGBA':
-                    bg = Image.new('RGB', result_img.size, (255, 255, 255))
-                    bg.paste(result_img, mask=result_img.split()[3])
-                    result_img = bg
-                result_img.save(output_path, pil_format, quality=95)
-            elif pil_format == 'WEBP':
-                result_img.save(output_path, pil_format, quality=90)
+            if pil_format == 'JPEG' and result_img.mode == 'RGBA':
+                if data.get('preview') is True:  # flatten only the copy shown
+                    result_img = screen_sized(result_img)
+                bg = Image.new('RGB', result_img.size, (255, 255, 255))
+                bg.paste(result_img, mask=result_img.split()[3])
+                result_img = bg
+
+            if data.get('preview') is True:
+                output_filename, output_path = save_preview(result_img)
             else:
-                result_img.save(output_path, pil_format)
+                output_filename = f"processed_{uuid.uuid4()}{ext}"
+                output_path = os.path.join(temp_folder(), output_filename)
+                if pil_format == 'JPEG':
+                    result_img.save(output_path, pil_format, quality=95)
+                elif pil_format == 'WEBP':
+                    result_img.save(output_path, pil_format, quality=90)
+                else:
+                    result_img.save(output_path, pil_format)
             remove_previous_result(data.get('previous_filename'), output_path)
 
             return jsonify({
                 'success': True,
                 'processed_filename': output_filename,
                 'warnings': warnings,
-                'dimensions': {'width': result_img.width, 'height': result_img.height}
+                'dimensions': {'width': size[0], 'height': size[1]}
             })
             
     except Exception:
