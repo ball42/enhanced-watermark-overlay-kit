@@ -66,3 +66,18 @@ def test_stress_renders_on_a_colour_stay_png_and_small(client):
         assert render["image"].startswith("data:image/png;base64,")
         with decode(render["image"]) as img:
             assert img.width <= STRESS_MAX_WIDTH
+
+
+# ── Device check ────────────────────────────────
+
+DEVICES = [{"device_name": f"Room {n} iPad", "serial_number": f"SER{n:05d}"} for n in range(10)]
+
+
+def test_a_device_check_decodes_the_photo_background_once(client, opened):  # noqa: F811
+    add_photo(client)
+    template_api.ASSET_CACHE.clear()
+    for first in (1, 11):
+        resp = client.post("/api/template/preview-batch",
+                           json={"template": PHOTO_TEMPLATE, "devices": DEVICES, "first": first})
+        assert resp.status_code == 200
+    assert opened == ["photo"]
