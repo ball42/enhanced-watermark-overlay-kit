@@ -82,6 +82,8 @@ uv run playwright install chromium
 uv run pytest tests/browser
 ```
 
+On a pull request they run in a job of their own, with `REQUIRE_BROWSER=1`: a missing Playwright or Chromium fails there instead of skipping.
+
 `wallrender/` has its own suite, and its own README for the template format and the `wallrender` command line.
 
 ## Architecture

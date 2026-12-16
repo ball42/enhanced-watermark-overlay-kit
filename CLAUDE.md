@@ -20,7 +20,8 @@ uv run ewok
 uv run pytest
 (cd wallrender && uv run --project .. pytest)
 
-# Browser tests (tests/browser, headless Chromium; skipped without Playwright)
+# Browser tests (tests/browser, headless Chromium; skipped without Playwright, but failed under
+# REQUIRE_BROWSER=1, which CI's browser job sets after scripts/ci-tools.sh installs Chromium)
 uv sync --group browser
 uv run playwright install chromium
 uv run pytest tests/browser
