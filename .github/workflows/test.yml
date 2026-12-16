@@ -25,3 +25,22 @@ jobs:
         # ticket 86e3u984w.
         working-directory: wallrender
         run: uv run --project .. pytest
+
+  # tests/browser in headless Chromium, in its own job: it takes minutes, the rest one.
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # A missing Playwright or Chromium fails the job instead of skipping its tests.
+      REQUIRE_BROWSER: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      # Playwright's version is the one in uv.lock.
+      - run: uv sync --locked --group browser
+      - name: Chromium and the font the tests expect
+        run: scripts/ci-tools.sh
+      - name: Browser tests
+        run: uv run --locked --group browser pytest tests/browser -ra --durations=15

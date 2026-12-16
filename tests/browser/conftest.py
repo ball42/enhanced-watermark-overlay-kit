@@ -6,7 +6,8 @@ They need the "browser" dependency group and Playwright's Chromium:
     uv run playwright install chromium
     uv run pytest tests/browser
 
-Without Playwright they are skipped.
+Without Playwright or Chromium they are skipped. With REQUIRE_BROWSER=1, as
+in CI, they fail instead, so a run can't pass without having run them.
 """
 
 import contextlib
@@ -15,7 +16,10 @@ import threading
 
 import pytest
 
-pytest.importorskip("playwright.sync_api")
+REQUIRE_BROWSER = os.environ.get("REQUIRE_BROWSER") == "1"
+
+if not REQUIRE_BROWSER:
+    pytest.importorskip("playwright.sync_api")
 from playwright.sync_api import sync_playwright  # noqa: E402
 from werkzeug.serving import make_server  # noqa: E402
 
@@ -50,6 +54,8 @@ def browser():
         try:
             chromium = p.chromium.launch()
         except Exception as exc:  # no browser installed
+            if REQUIRE_BROWSER:
+                raise
             pytest.skip(f"Chromium is not available: {exc}")
         yield chromium
         chromium.close()
