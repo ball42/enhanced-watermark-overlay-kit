@@ -33,7 +33,7 @@ def sync_playwright():
 """
 
 
-def run_a_browser_test(tmp_path, sync_api, require):
+def run_a_browser_test(tmp_path, sync_api, target, require):
     package = tmp_path / "playwright"
     package.mkdir()
     (package / "__init__.py").write_text("")
@@ -43,16 +43,20 @@ def run_a_browser_test(tmp_path, sync_api, require):
     if require:
         env["REQUIRE_BROWSER"] = "1"
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "tests", "-k", "test_buttons"],
+        [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", *target],
         cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
 
 
-@pytest.mark.parametrize("sync_api", [NO_PACKAGE, NO_CHROMIUM], ids=["no-playwright", "no-chromium"])
-def test_a_missing_browser_skips_on_a_desk_and_fails_when_required(tmp_path, sync_api):
+# Without Playwright the whole folder is skipped as it is collected, so that case runs from tests/.
+@pytest.mark.parametrize("sync_api, target", [
+    (NO_PACKAGE, ["tests", "-k", "test_buttons"]),
+    (NO_CHROMIUM, ["tests/browser/test_buttons.py"]),
+], ids=["no-playwright", "no-chromium"])
+def test_a_missing_browser_skips_on_a_desk_and_fails_when_required(tmp_path, sync_api, target):
     (tmp_path / "desk").mkdir()
     (tmp_path / "ci").mkdir()
-    desk = run_a_browser_test(tmp_path / "desk", sync_api, require=False)
+    desk = run_a_browser_test(tmp_path / "desk", sync_api, target, require=False)
     assert "skipped" in desk.stdout and "failed" not in desk.stdout and "error" not in desk.stdout, desk.stdout
-    ci = run_a_browser_test(tmp_path / "ci", sync_api, require=True)
+    ci = run_a_browser_test(tmp_path / "ci", sync_api, target, require=True)
     assert ci.returncode not in (0, 5), ci.stdout
     assert "skipped" not in ci.stdout, ci.stdout

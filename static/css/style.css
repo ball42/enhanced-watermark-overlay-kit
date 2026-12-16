@@ -990,8 +990,10 @@ body {
     padding: var(--space-lg);
   }
 
+  /* nowrap: a column that may wrap is as wide as its widest field, not its box. */
   .setting-row {
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
   }
 

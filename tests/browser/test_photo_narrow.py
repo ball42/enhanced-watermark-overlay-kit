@@ -32,6 +32,9 @@ def test_nothing_passes_the_right_edge_at_320(page, tmp_path, dark):
         "document.documentElement.scrollWidth === document.documentElement.clientWidth")
     assert page.evaluate(OFF_SCREEN) == []
     assert page.evaluate(PAST_ITS_BOX) == []
+    # Fields grow with the font, which is wider on some systems than others.
+    page.add_style_tag(content=".setting-group input { font-size: 20px !important; }")
+    assert page.evaluate(PAST_ITS_BOX) == []
     for sel in ('.text-overlay-header [data-action="remove-overlay"]',
                 '.image-overlay-header [data-action="remove-image-overlay"]'):
         box = page.locator(sel).bounding_box()
