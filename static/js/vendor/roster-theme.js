@@ -1,4 +1,4 @@
-/* roster-bridge 0.1.0 from @blakesteve/roster 5.17.0 theme.js sha256:6d87f5a59e3b */
+/* roster-bridge 0.1.0 from @blakesteve/roster 5.34.1 theme.js sha256:6d87f5a59e3b */
 /* Load in <head> without defer, so .dark is set before first paint:
  *   <script src="theme.js"> with its end tag, or paste this file inside a script element.
  * <button data-roster-theme-toggle> toggles light/dark (aria-pressed = dark). data-roster-theme-toggle="light",
