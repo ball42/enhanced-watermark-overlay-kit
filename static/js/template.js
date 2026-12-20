@@ -4526,6 +4526,9 @@
   // digest JAWA's store shows for the upload, so the two can be matched.
 
   const DOWNLOADS_KEY = 'ewok-downloads';
+  // Clear the list moves the rows here, each with removedAt, so Undo can
+  // bring them back for KEEP_DAYS, the same as removed designs.
+  const CLEARED_KEY = 'ewok-downloads-cleared';
   const DOWNLOADS_MAX = 20;
   const THUMB_PX = 64;
 
@@ -4536,6 +4539,77 @@
     } catch (err) {
       return [];
     }
+  }
+
+  // Cleared rows go for good after KEEP_DAYS, by their own date; one with no
+  // date stays, and nothing goes while the clock has jumped ahead (as in
+  // sweepRemoved()).
+  function readCleared() {
+    let rows;
+    try {
+      rows = JSON.parse(localStorage.getItem(CLEARED_KEY) || '[]');
+    } catch (err) {
+      return [];
+    }
+    if (!Array.isArray(rows)) return [];
+    rows = rows.filter((d) => d && typeof d.sha256 === 'string');
+    if (Date.now() - (performance.timeOrigin + performance.now()) > DAY_MS) return rows;
+    const left = rows.filter((d) => !(Number.isFinite(d.removedAt) && Date.now() - d.removedAt > KEEP_DAYS * DAY_MS));
+    if (left.length !== rows.length) {
+      try {
+        if (left.length) localStorage.setItem(CLEARED_KEY, JSON.stringify(left));
+        else localStorage.removeItem(CLEARED_KEY);
+      } catch (err) {
+        // kept as it was; read again next time
+      }
+    }
+    return left;
+  }
+
+  const rowsWord = (n) => (n === 1 ? '1 row' : `${n} rows`);
+  const sameRow = (a, b) => a.sha256 === b.sha256 && a.at === b.at && a.file === b.file;
+
+  // Every row to the cleared list first, then off the list: a row in both
+  // for a moment is never lost.
+  function clearDownloads() {
+    const list = readDownloads();
+    if (!list.length) return;
+    const at = Date.now();
+    const earlier = readCleared().filter((d) => !list.some((r) => sameRow(r, d)));
+    try {
+      localStorage.setItem(CLEARED_KEY, JSON.stringify([...list.map((d) => ({ ...d, removedAt: at })), ...earlier]));
+      localStorage.removeItem(DOWNLOADS_KEY);
+    } catch (err) {
+      $('#downloadsCleared').textContent = 'Not cleared: this browser could not keep a copy to bring back.';
+      return;
+    }
+    drawDownloads();
+    const undo = $('#downloadsCleared button');
+    if (undo) undo.focus();
+  }
+
+  // Every cleared row back in its place: newest first by the time it was
+  // downloaded, so one downloaded since Clear stays at the top.
+  function undoClear() {
+    const back = readCleared().map(({ removedAt, ...d }) => d);
+    if (!back.length) {
+      drawDownloads();
+      return;
+    }
+    const list = readDownloads();
+    const merged = [...list, ...back.filter((d) => !list.some((r) => sameRow(r, d)))]
+      .map((d, i) => [d, i])
+      .sort(([a, i], [b, j]) => (b.at - a.at) || (i - j))
+      .map(([d]) => d);
+    try {
+      localStorage.setItem(DOWNLOADS_KEY, JSON.stringify(merged));
+      localStorage.removeItem(CLEARED_KEY);
+    } catch (err) {
+      $('#downloadsCleared').textContent = 'Not brought back: this browser could not save the list.';
+      return;
+    }
+    drawDownloads(`Brought back ${rowsWord(back.length)}.`);
+    $('#downloadsClear').focus();
   }
 
   function previewThumb() {
@@ -4575,10 +4649,22 @@
 
   const day = (at) => new Date(at).toLocaleDateString([], { month: 'short', day: 'numeric' });
 
-  function drawDownloads() {
+  // said: what the last action did, in place of the cleared rows' line.
+  function drawDownloads(said) {
     const list = readDownloads();
     const ol = $('#downloadsList');
     $('#downloadsClear').hidden = !list.length;
+    const cleared = said ? [] : readCleared();
+    if (said) {
+      $('#downloadsCleared').textContent = said;
+    } else if (cleared.length) {
+      const first = Math.min(...cleared.map((d) => (Number.isFinite(d.removedAt) ? d.removedAt : Date.now())));
+      statusLine($('#downloadsCleared'),
+        `Cleared ${rowsWord(cleared.length)} from the list. They can be brought back until ${day(first + KEEP_DAYS * DAY_MS)}.`,
+        { text: 'Undo', label: 'Undo clearing the list', run: undoClear });
+    } else {
+      $('#downloadsCleared').textContent = '';
+    }
     if (!list.length) {
       const empty = el('li', 'tpl-downloads-empty', "No packages downloaded in this browser yet. Download for JAWA's template store adds each one here.");
       ol.replaceChildren(empty);
@@ -4625,14 +4711,7 @@
     });
     $('#downloadsClose').addEventListener('click', () => dialog.close());
     dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); }); // the backdrop
-    $('#downloadsClear').addEventListener('click', () => {
-      try {
-        localStorage.removeItem(DOWNLOADS_KEY);
-      } catch (err) {
-        // nothing kept, nothing to clear
-      }
-      drawDownloads();
-    });
+    $('#downloadsClear').addEventListener('click', clearDownloads);
   }
 
   // ── Recent templates: every design kept in this browser ──
