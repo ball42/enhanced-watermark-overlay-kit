@@ -1288,6 +1288,14 @@ body {
   }
 }
 
+/* On a phone every field's text is at least 16 px: iPhone Safari zooms the
+   page into a focused field under 16 px. */
+@media (max-width: 900px) {
+  :is(input:not([type="range"], [type="color"], [type="checkbox"], [type="radio"], [type="file"]), select, textarea):is(.controls-panel *, .preview-panel *) {
+    font-size: max(1rem, 16px);
+  }
+}
+
 /* A hex gives way inside a narrow card at large text. */
 @media (max-width: 900px) {
   .color-input .color-hex,
