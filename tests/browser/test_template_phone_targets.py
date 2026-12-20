@@ -133,6 +133,15 @@ def downloads(page, tmp_path):
     page.click("#showDownloads")
 
 
+def downloads_cleared(page, tmp_path):
+    page.evaluate("""() => localStorage.setItem('ewok-downloads', JSON.stringify([
+      { file: 'front-office-ipads.brander.json', sha256: 'a'.repeat(64), at: Date.now(), name: 'Front office iPads', thumb: '' },
+    ]))""")
+    page.click("#moreActions > summary")
+    page.click("#showDownloads")
+    page.click("#downloadsClear")
+
+
 def recent_templates(page, tmp_path):
     for name in ("Front office iPads", "Library kiosk", "Science wing"):
         page.fill("#tplName", name)
@@ -202,7 +211,7 @@ def a_device_list(page, tmp_path):
 
 
 STATES = [as_first_opened, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
-          a_layer("panel"), more_menu, preflight, downloads, recent_templates,
+          a_layer("panel"), more_menu, preflight, downloads, downloads_cleared, recent_templates,
           deleted_assets, devices_tab, stress_tab,
           warnings_and_saved_sample, a_bad_and_a_clear_colour, roles, a_set, a_device_list]
 
