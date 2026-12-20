@@ -521,14 +521,23 @@
     return t;
   }
 
-  // A response body as JSON. A body that is not JSON (an HTML error page,
-  // say) becomes an error object, so a handler can always show a message.
+  // A response body as JSON. A body that is not JSON (Flask's HTML 500
+  // page, say), or a server error with no words of its own, becomes an error
+  // object in plain words, so a handler can always show a message and never
+  // a bare status code. Callers put what was not done in front of it.
+  const SERVER_TROUBLE = 'EWOK had a problem with that. Try again; if it keeps happening, restart EWOK.';
   async function readJson(resp) {
+    let body = null;
     try {
-      return await resp.json();
+      body = await resp.json();
     } catch (err) {
-      return { error: `EWOK answered ${resp.status}` };
+      body = null;
     }
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: SERVER_TROUBLE };
+    if (resp.status >= 500 && !body.error && !(body.problems && body.problems.length)) {
+      return { ...body, error: SERVER_TROUBLE };
+    }
+    return body;
   }
 
   // What the stage renders: the canvas being edited.
@@ -1129,7 +1138,7 @@
     }
     try {
       const resp = await fetch(`/api/template/trash/${item.key}/restore${there ? '?swap=yes' : ''}`, { method: 'POST' });
-      assetStatus(resp.ok ? `Restored ${id}.` : (await readJson(resp)).error);
+      assetStatus(resp.ok ? `Restored ${id}.` : `Not restored: ${(await readJson(resp)).error}`);
       await loadAssets();
       focusAssetTrash();
       queuePreview(); // the template itself did not change
@@ -1357,7 +1366,7 @@
     try {
       const resp = await fetch(`/api/template/assets/${id}/restore?from=deleted`, { method: 'POST' });
       if (!resp.ok) {
-        assetStatus((await readJson(resp)).error || `Not restored: EWOK answered ${resp.status}.`);
+        assetStatus(`Not restored: ${(await readJson(resp)).error || SERVER_TROUBLE}`);
         return;
       }
       assetStatus(`Restored ${id}.`);
