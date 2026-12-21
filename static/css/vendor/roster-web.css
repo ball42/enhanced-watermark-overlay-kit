@@ -1,4 +1,4 @@
-/* roster-bridge 0.1.0 from @blakesteve/roster 5.17.0 roster-web.css sha256:5aad3670d69f */
+/* roster-bridge 0.1.0 from @blakesteve/roster 5.34.1 roster-web.css sha256:c6d04ef89ec1 */
 
 /* Palette (tokens.css) and theme variables (roster.css :root/.dark). Dark mode: .dark on <html>. */
 
@@ -131,6 +131,13 @@
   --roster-tabs-text-active: var(--roster-gray-900,#1c1917);
   --roster-tabs-indicator: var(--roster-primary-500,#0f6498);
   --roster-tabs-indicator-hover: var(--roster-gray-300,#d6d3d1);
+  --roster-tile-border: var(--roster-control-border,#65635f);
+  --roster-tile-bg: transparent;
+  --roster-tile-border-checked: var(--roster-primary-500,#0f6498);
+  --roster-tile-bg-checked: var(--roster-primary-50,#f2f8fc);
+  --roster-timeline-rail: var(--roster-skeleton,#e7e5e4);
+  --roster-timeline-rail-done: var(--roster-primary-600,#0a4f7a);
+  --roster-timeline-now: var(--roster-primary-500,#0f6498);
   --roster-sheet-enter-duration: .28s;
   --roster-sheet-leave-duration: .2s;
   --roster-sheet-enter-easing: cubic-bezier(.32,.72,0,1);
@@ -178,6 +185,13 @@
   --roster-tabs-text-active: var(--roster-gray-100,#f5f5f4);
   --roster-tabs-indicator: var(--roster-primary-400,#5ea3de);
   --roster-tabs-indicator-hover: var(--roster-gray-600,#57534e);
+  --roster-tile-border: var(--roster-control-border,#a8a29e);
+  --roster-tile-bg: transparent;
+  --roster-tile-border-checked: var(--roster-primary-400,#5ea3de);
+  --roster-tile-bg-checked: var(--roster-primary-950,#021724);
+  --roster-timeline-rail: var(--roster-skeleton,#44403c);
+  --roster-timeline-rail-done: var(--roster-primary-400,#5ea3de);
+  --roster-timeline-now: var(--roster-primary-400,#5ea3de);
   --roster-sheet-backdrop: #000c;
   --roster-shimmer-base: var(--roster-primary-400,#5ea3de);
   --roster-shimmer-highlight: var(--roster-white,#fff);
@@ -200,6 +214,7 @@
 @supports (color:color-mix(in lab,red,red)) {
   .dark {
     --roster-footer-bg: color-mix(in srgb,var(--roster-gray-900,#1c1917)50%,transparent);
+    --roster-tile-bg-checked: color-mix(in oklab,var(--roster-primary-950,#021724)60%,transparent);
   }
 }
 
