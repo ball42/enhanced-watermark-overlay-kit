@@ -36,10 +36,12 @@ def create_app(config_name=None):
     from views.main import main_bp
     from views.api import api_bp
     from views.template_api import template_bp
+    from views.shelf_api import shelf_bp
 
     app.register_blueprint(main_bp)
     app.register_blueprint(api_bp)
     app.register_blueprint(template_bp)
+    app.register_blueprint(shelf_bp)
 
     # Every page reads errors as JSON; Flask's own 413 page is HTML.
     from flask import jsonify, request

@@ -1,8 +1,8 @@
-"""Where the template asset library lives.
+"""Where the template asset library and the shelf of templates live.
 
-It is the only copy of every logo and background, so it stays outside the
-checkout: a `git clean -X`, a fresh clone or a moved checkout must not take
-it. EWOK_ASSETS_DIR puts it somewhere else.
+Each is the only copy of its files, so both stay outside the checkout: a
+`git clean -X`, a fresh clone or a moved checkout must not take them.
+EWOK_ASSETS_DIR and EWOK_SHELF_DIR put them somewhere else.
 """
 
 import os
@@ -12,9 +12,18 @@ import sys
 
 def default_assets_folder(environ=None, home=None, platform=None):
     """The library folder: EWOK_ASSETS_DIR, else the platform's per-user data folder."""
+    return _data_folder("EWOK_ASSETS_DIR", "template_assets", environ, home, platform)
+
+
+def default_shelf_folder(environ=None, home=None, platform=None):
+    """The shelf of templates: EWOK_SHELF_DIR, else beside the library's default."""
+    return _data_folder("EWOK_SHELF_DIR", "template_shelf", environ, home, platform)
+
+
+def _data_folder(variable, name, environ, home, platform):
     environ = os.environ if environ is None else environ
     platform = platform or sys.platform
-    override = environ.get("EWOK_ASSETS_DIR")
+    override = environ.get(variable)
     if override:
         return os.path.abspath(os.path.expanduser(override))
     home = home or os.path.expanduser("~")
@@ -24,7 +33,7 @@ def default_assets_folder(environ=None, home=None, platform=None):
         base = environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
     else:
         base = environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
-    return os.path.join(base, "EWOK", "template_assets")
+    return os.path.join(base, "EWOK", name)
 
 
 def _has_files(folder):

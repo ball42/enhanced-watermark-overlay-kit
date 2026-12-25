@@ -6,7 +6,7 @@ import logging
 import os
 import secrets
 
-from utils.asset_home import default_assets_folder
+from utils.asset_home import default_assets_folder, default_shelf_folder
 
 from wallrender.devices import device_profiles
 
@@ -24,6 +24,10 @@ TEMP_FOLDER = os.path.join(BASE_DIR, 'temp')
 # the checkout on its first start.
 TEMPLATE_ASSETS_FOLDER = default_assets_folder()
 LEGACY_ASSETS_FOLDER = os.path.join(BASE_DIR, 'template_assets')
+# The shelf: every template the designer saves, with its older versions
+# (utils/shelf.py). Beside the library, outside the checkout, for the same
+# reason; EWOK_SHELF_DIR overrides.
+TEMPLATE_SHELF_FOLDER = default_shelf_folder()
 ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'}
 # Pillow decoders the photo editor may use: a file is decoded by its content,
 # not its name, so a PSD named .png must not reach the PSD plugin.
