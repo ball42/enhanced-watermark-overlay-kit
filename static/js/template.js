@@ -70,13 +70,14 @@
   // ── Drafts ─────────────────────────────────────────
   // Each design is kept in this browser under its own key after every edit,
   // so a reload or a closed tab does not lose it, and New template or Open
-  // starts another draft instead of writing over this one (DRAFTS_MAX are
-  // kept, newest first, in DRAFTS_KEY). sessionStorage holds which draft this
+  // starts another draft instead of writing over this one (newest first, in
+  // DRAFTS_KEY). sessionStorage holds which draft this
   // tab is on and what it last wrote there, so a reload comes back to this
   // tab's design and says so when another tab changed it since. Leaving with
-  // edits not downloaded asks first. More › Recent templates lists them; a
-  // removed one, and the eleventh, wait in REMOVED_KEY for KEEP_DAYS with
-  // their design under the same key, so Restore brings back every part of it.
+  // edits not downloaded asks first. The shelf (below) is the one list of
+  // templates; past DRAFTS_MAX, drafts it has confirmed leave the browser, and
+  // one it has not stays. A design that is only here and is removed waits in
+  // REMOVED_KEY for KEEP_DAYS with its design under the same key.
 
   const LEGACY_DRAFT_KEY = 'ewok-template-draft'; // the one draft every tab shared, before drafts had ids
   const DRAFTS_KEY = 'ewok-drafts';
@@ -116,8 +117,8 @@
     return Array.isArray(list) ? list.filter((d) => d && typeof d.id === 'string') : [];
   }
 
-  // Newest first: { id, name, at, thumb }, plus removedAt (and full, when ten
-  // newer designs pushed it out) for a removed one.
+  // Newest first: { id, name, at, thumb }, plus removedAt for a removed one
+  // (and full, from before the shelf, when ten newer designs pushed it out).
   const readRemoved = () => readEntries(REMOVED_KEY);
   const isRemoved = (id) => readRemoved().some((d) => d.id === id);
 
@@ -161,11 +162,30 @@
     if (localStorage.getItem(key) !== text) localStorage.setItem(key, text);
   }
 
-  // Write both lists; past DRAFTS_MAX the oldest drafts move to the removed
-  // ones. Whatever moves is in both lists in between, never in neither.
-  // Throws when the browser will not keep it.
-  function writeLists(list, removed, letGo = new Set()) {
-    list.splice(DRAFTS_MAX).forEach((d) => removed.unshift({ ...d, removedAt: Date.now(), full: true }));
+  // True when the shelf confirmed the design this browser holds: the disk has it.
+  function confirmed(id) {
+    const d = readDraft(id);
+    return Boolean(d) && shelfEntry(id).rev === (d.rev || FIRST_REV);
+  }
+
+  // Put an entry in a list, newest first, by when it was last edited.
+  function placeByDate(list, entry) {
+    const before = list.findIndex((d) => !(d.at > entry.at));
+    list.splice(before < 0 ? list.length : before, 0, entry);
+  }
+
+  // Write both lists; past DRAFTS_MAX the oldest drafts the shelf has leave
+  // this browser (never this tab's, nor keep). Whatever moves from one list to
+  // the other is in both in between, never in neither. Throws when the browser
+  // will not keep it.
+  function writeLists(list, removed, letGo = new Set(), keep = null) {
+    for (let i = list.length - 1; i >= 0 && list.length > DRAFTS_MAX; i -= 1) {
+      const { id } = list[i];
+      if (id !== draftId && id !== keep && confirmed(id)) {
+        list.splice(i, 1);
+        localStorage.removeItem(draftKey(id));
+      }
+    }
     const leaving = readRemoved().filter((d) => !letGo.has(d.id) && !removed.some((r) => r.id === d.id));
     put(REMOVED_KEY, [...removed, ...leaving]);
     put(DRAFTS_KEY, list);
@@ -174,8 +194,9 @@
   }
 
   // Write this tab's draft: an edit puts it at the front of the list, and
-  // anything else leaves its place and time. Storage full: let go of removed
-  // designs, the oldest first, then of the older half of the drafts, and say so.
+  // anything else leaves its place and time. Storage full: let go of drafts the
+  // shelf has, which loses nothing; then of removed designs, the oldest first,
+  // then of the older half of the drafts, and say so.
   function storeDraft(body, edited) {
     const list = readDraftList();
     const removed = readRemoved().filter((d) => d.id !== draftId);
@@ -194,10 +215,11 @@
         break;
       } catch (err) {
         const last = list.filter((d) => d.id !== draftId).pop(); // never the design on screen
-        const out = removed.pop() || (list.length > least && last);
+        const safe = list.filter((d) => d.id !== draftId && confirmed(d.id)).pop();
+        const out = safe || removed.pop() || (list.length > least && last);
         if (!out) return; // storage blocked, or full of other things: the tab still works
         if (list.includes(out)) list.splice(list.indexOf(out), 1);
-        letGo.push(out);
+        if (out !== safe) letGo.push(out);
         try {
           localStorage.removeItem(draftKey(out.id));
         } catch (blocked) {
@@ -288,10 +310,24 @@
     } catch (err) { /* storage full or blocked: the old draft stays where it was */ }
   }
 
+  // Before the shelf, ten were kept and the eleventh moved to the removed
+  // ones. Nobody removed those, so they go back on the list, and from there to disk.
+  function takeBackPushedOut() {
+    const removed = readRemoved();
+    const back = removed.filter((d) => d.full && readDraft(d.id));
+    if (!back.length) return;
+    const list = readDraftList();
+    back.forEach(({ removedAt, full, ...entry }) => placeByDate(list, entry));
+    try {
+      writeLists(list, removed.filter((d) => !back.includes(d)));
+    } catch (err) { /* storage full or blocked: they stay under Recently removed */ }
+  }
+
   // The draft this tab starts on: its own after a reload, the newest in a
   // new tab, none when its last New template was not edited yet.
   function startingDraft() {
     adoptLegacyDraft();
+    takeBackPushedOut(); // before the sweep, so none of them is swept
     sweepRemoved();
     const tab = readStored(sessionStorage, TAB_KEY);
     if (tab && typeof tab === 'object') {
@@ -335,7 +371,7 @@
     return Boolean(kept) && sameDesign(kept, draftBody());
   };
   const replaceConfirm = () => confirm(currentKept()
-    ? 'Start a new template? The current design stays in Recent templates, under More.'
+    ? 'Start a new template? The current design is kept: find it under Open.'
     : 'Start a new template? The current design is not saved unless you downloaded it.');
 
   // The form moves to another design (New template, Open): this one stays a
@@ -359,18 +395,30 @@
     saveDraft();
   }
 
+  // This tab's draft left the list in another tab: removed, or only let go
+  // because the shelf has it, which needs no words.
+  async function sayRemovedElsewhere(id) {
+    if (!isRemoved(id)) {
+      try {
+        if ((await fetch(cardUrl(id))).status !== 404) return;
+      } catch (err) {
+        return;
+      }
+    }
+    if (id === draftId) ioStatus('This design was removed in another tab. Your next edit puts it back.');
+  }
+
   // Another tab wrote this tab's draft. The same design needs nothing;
   // a different one waits on Load or Keep mine.
   function bindDrafts() {
     window.addEventListener('storage', (e) => {
       if (e.key === DRAFTS_KEY || e.key === REMOVED_KEY) {
-        if ($('#recentDialog').open) drawRecent();
-        const was = parseJson(e.oldValue);
-        const gone = e.key === REMOVED_KEY && draftId && readRemoved().find((d) => d.id === draftId);
-        if (gone && !(Array.isArray(was) && was.some((d) => d && d.id === draftId))) {
-          ioStatus(gone.full ? 'Ten newer designs took this one\'s place in Recent templates. Your next edit puts it back.'
-            : 'This design was removed in another tab. Your next edit puts it back.');
+        if ($('#shelfDialog').open && (shelfAway || e.key === REMOVED_KEY)) {
+          const at = document.activeElement;
+          drawShelf($('#shelfDialog').contains(at) && at.getAttribute('aria-label'));
         }
+        const had = (text) => { const l = parseJson(text); return Array.isArray(l) && l.some((d) => d && d.id === draftId); };
+        if (e.key === DRAFTS_KEY && draftId && had(e.oldValue) && !had(e.newValue)) sayRemovedElsewhere(draftId);
         return;
       }
       if (!draftId || e.key !== draftKey(draftId)) return;
@@ -4742,7 +4790,7 @@
     $('#downloadsClear').addEventListener('click', clearDownloads);
   }
 
-  // ── Recent templates: every design kept in this browser ──
+  // ── Rows with buttons, for the shelf and the removed lists ──
 
   const rowButton = (kind, iconName, text, label, run) => {
     const b = el('button', `rb-btn rb-btn--sm ${kind}`);
@@ -4775,169 +4823,13 @@
     const acts = el('div', 'tpl-row-acts');
     acts.append(rowButton('rb-btn--outline ewok-btn--neutral', 'fa-rotate-left', 'Restore', `Restore ${name}`, restore),
       rowButton('rb-btn--outline ewok-btn--danger', 'fa-trash', 'Delete forever', `Delete ${name} forever`, forget));
-    li.append(thumb, what, acts);
+    li.append(...(thumb ? [thumb] : []), what, acts);
     return li;
   }
-
-  let justRemoved = null; // { id, index }: the row that says so, with Undo, where the design was
 
   const count = (n, word) => `${n} ${word}${n === 1 ? '' : word.endsWith('s') ? 'es' : 's'}`;
 
-  function draftContents(draft) {
-    const roles = Object.keys((draft.template.roles || {}).variants || {}).length;
-    return [count(draft.template.layers.length, 'layer'), roles && count(roles, 'role'),
-      draft.canvases && count(draft.canvases.length, 'canvas')].filter(Boolean).join(', ');
-  }
-
-  function recentRow(d, draft) {
-    const name = draftName(d);
-    const current = d.id === draftId;
-    const li = el('li', 'tpl-download');
-    const what = el('div', 'tpl-download-what');
-    what.append(el('strong', 'tpl-download-file', name),
-      el('span', 'tpl-download-when', `Edited ${when(d.at)} · ${draftContents(draft)}`));
-    li.append(rowThumb(d.thumb), what);
-    if (current) {
-      li.classList.add('is-current');
-      li.setAttribute('aria-current', 'true');
-      const tag = el('span', 'tpl-recent-now');
-      tag.append(icon('fa-pen'), ' Editing now in this tab');
-      what.append(tag);
-      return li;
-    }
-    const acts = el('div', 'tpl-row-acts');
-    const remove = rowButton('rb-btn--ghost tpl-recent-remove', 'fa-trash', 'Remove', `Remove ${name}`, () => removeRecent(d.id));
-    remove.title = 'Remove';
-    acts.append(rowButton('rb-btn--outline ewok-btn--neutral', null, 'Open', `Open ${name}`, () => openRecent(d.id)), remove);
-    li.append(acts);
-    return li;
-  }
-
-  // focus: the aria-label of the button to land on, else the one that had it.
-  function drawRecent(focus = document.activeElement && document.activeElement.getAttribute('aria-label')) {
-    const list = readDraftList().map((d) => [d, readDraft(d.id)]).filter(([, draft]) => draft);
-    const removed = readRemoved().filter((d) => readDraft(d.id));
-    const rows = list.map(([d, draft]) => recentRow(d, draft));
-    const undo = justRemoved && removed.find((d) => d.id === justRemoved.id);
-    if (undo) {
-      const li = el('li', 'tpl-download tpl-recent-undo');
-      li.append(el('span', '', `Removed ${draftName(undo)}.`),
-        rowButton('rb-btn--outline ewok-btn--neutral', 'fa-rotate-left', 'Undo', `Undo removing ${draftName(undo)}`,
-          () => restoreRecent(undo.id)));
-      rows.splice(justRemoved.index, 0, li);
-    }
-    if (!rows.length) {
-      rows.push(el('li', 'tpl-downloads-empty', 'No templates kept in this browser yet. Each design you edit is added here.'));
-    }
-    $('#recentList').replaceChildren(...rows);
-    $('#recentRemoved').hidden = !removed.length;
-    $('#recentRemovedCount').textContent = removed.length;
-    $('#recentRemovedList').replaceChildren(...removed.map((d) => removedRow({
-      thumb: rowThumb(d.thumb),
-      name: draftName(d),
-      how: `${d.full ? 'Ten newer designs took its place' : 'Removed'}${Number.isFinite(d.removedAt) ? ` ${when(d.removedAt)}` : ''}`,
-      goes: Number.isFinite(d.removedAt) ? d.removedAt + KEEP_DAYS * DAY_MS : null,
-      restore: () => restoreRecent(d.id),
-      forget: () => forgetRecent(d.id),
-    })));
-    if (focus) {
-      const to = [...$('#recentDialog').querySelectorAll('button[aria-label]')].find((b) => b.getAttribute('aria-label') === focus);
-      (to || $('#recentClose')).focus();
-    }
-  }
-
-  const recentSay = (text) => { $('#recentStatus').textContent = text; };
   const NOT_KEPT = "this browser's storage is full or blocked.";
-
-  function removeRecent(id) {
-    const list = readDraftList();
-    const index = list.findIndex((d) => d.id === id);
-    if (index < 0) { drawRecent(); return; } // removed in another tab already
-    const [d] = list.splice(index, 1);
-    recentSay('');
-    try {
-      writeLists(list, [{ ...d, removedAt: Date.now() }, ...readRemoved()]);
-    } catch (err) {
-      recentSay(`Not removed: ${NOT_KEPT}`);
-      return;
-    }
-    justRemoved = { id, index };
-    drawRecent(`Undo removing ${draftName(d)}`);
-  }
-
-  // Back to its own place, by when it was last edited. With ten kept already,
-  // the oldest of the others moves to the removed ones instead.
-  function restoreRecent(id) {
-    const gone = readRemoved();
-    const found = gone.find((d) => d.id === id);
-    if (!found) { drawRecent(); return; }
-    const { removedAt, full, ...entry } = found;
-    const removed = gone.filter((d) => d.id !== id);
-    const list = readDraftList();
-    const at = list.findIndex((d) => !(d.at > entry.at));
-    list.splice(at < 0 ? list.length : at, 0, entry);
-    let moved = null;
-    if (list.length > DRAFTS_MAX) {
-      moved = list.filter((d) => d.id !== id && d.id !== draftId).pop();
-      list.splice(list.indexOf(moved), 1);
-      removed.unshift({ ...moved, removedAt: Date.now(), full: true });
-    }
-    try {
-      writeLists(list, removed);
-    } catch (err) {
-      recentSay(`Not restored: ${NOT_KEPT}`);
-      return;
-    }
-    if (justRemoved && justRemoved.id === id) justRemoved = null;
-    recentSay(`Restored ${draftName(entry)}.${moved ? ` ${draftName(moved)} moved to Recently removed: ten are kept here.` : ''}`);
-    drawRecent(`Open ${draftName(entry)}`);
-  }
-
-  function forgetRecent(id) {
-    const d = readRemoved().find((r) => r.id === id);
-    if (!d) { drawRecent(); return; }
-    if (!confirm(`Delete ${draftName(d)} forever? It can't be brought back.`)) return;
-    if (!isRemoved(id) && readDraftList().some((r) => r.id === id)) {
-      recentSay(`Not deleted: ${draftName(d)} was restored in another tab.`);
-      drawRecent();
-      return;
-    }
-    recentSay(dropForGood([id]) ? `Deleted ${draftName(d)} forever.` : `Not deleted: ${NOT_KEPT}`);
-    drawRecent();
-  }
-
-  // Show a kept design in this tab. The one on screen stays in the list, so
-  // nothing is asked unless this browser could not keep it.
-  function openRecent(id) {
-    const draft = readDraft(id);
-    if (!draft) { drawRecent(); return; }
-    if (theirs) keepMine(); // edits held for Load or Keep mine
-    const kept = currentKept();
-    if (!kept && !untouched() && !replaceConfirm()) return;
-    const left = kept ? draftName(state.template) : null;
-    const name = draftName(draft.template);
-    $('#recentDialog').close('opened');
-    leaveDraft();
-    if (showDraft(id, draft)) ioStatus(`Opened ${name}.${left ? ` ${left} is kept in Recent templates.` : ''}`);
-  }
-
-  function bindRecent() {
-    const dialog = $('#recentDialog');
-    $('#showRecent').addEventListener('click', () => {
-      sweepRemoved();
-      justRemoved = null;
-      recentSay('');
-      drawRecent(null);
-      $('#recentRemoved').open = false;
-      dialog.returnValue = '';
-      dialog.showModal();
-    });
-    $('#recentClose').addEventListener('click', () => dialog.close());
-    dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); }); // the backdrop
-    // On to the opened design, or back to More: the item that opened the
-    // dialog is in its closed menu.
-    dialog.addEventListener('close', () => $(dialog.returnValue === 'opened' ? '#tplName' : '#moreActions > summary').focus());
-  }
 
   // ── The shelf: every design saved to disk ──────────
   // The browser's draft comes first and stays; SHELF_DELAY after an edit the
@@ -5050,7 +4942,8 @@
     const fresh = newDraftId();
     try {
       put(draftKey(fresh), mine);
-      writeLists(readDraftList().map((d) => (d.id === id ? { ...d, id: fresh } : d)), readRemoved());
+      const renamed = (list) => list.map((d) => (d.id === id ? { ...d, id: fresh } : d));
+      writeLists(renamed(readDraftList()), renamed(readRemoved()), new Set([id]));
       localStorage.removeItem(draftKey(id));
     } catch (err) {
       return false;
@@ -5068,11 +4961,8 @@
       const i = list.findIndex((x) => x.id === id);
       const entry = { id, name: d.template.name || '', at, thumb: i >= 0 ? list[i].thumb : '' };
       if (i >= 0) list[i] = entry;
-      else {
-        const before = list.findIndex((x) => !(x.at > at));
-        list.splice(before < 0 ? list.length : before, 0, entry);
-      }
-      writeLists(list, readRemoved().filter((x) => x.id !== id));
+      else placeByDate(list, entry);
+      writeLists(list, readRemoved().filter((x) => x.id !== id), undefined, id);
     } catch (err) { /* storage full or blocked: the shelf has it */ }
     noteShelf(id, () => ({ rev: d.rev || FIRST_REV, line: [d.rev || FIRST_REV] }));
   }
@@ -5213,6 +5103,7 @@
   // ── The shelf, as cards: Open ──────────────────────
 
   let shelfData = null; // { templates, removed } as last read; null while reading or when it failed
+  let shelfAway = false; // the last read failed: the list is what this browser holds
   let versionData = null; // { card, current, versions, shown }: one card's versions; shown null is the present
 
   const shelfLine = (text, action) => statusLine($('#shelfStatus'), text, action);
@@ -5227,6 +5118,11 @@
 
   function cardPicture(src) {
     const box = el('div', 'tpl-card-thumb');
+    if (!src) { // a design of this browser that was never drawn here
+      box.classList.add('is-blank');
+      box.append(icon('fa-image'), el('span', '', 'No picture yet'));
+      return box;
+    }
     const img = el('img');
     img.alt = '';
     img.loading = 'lazy'; // each picture not made yet costs a render: only the cards in view
@@ -5241,6 +5137,31 @@
 
   const cardThumb = (c, size = 'thumb') => cardUrl(c.id, '/thumb?size=' + size + '&rev=' + encodeURIComponent(c.rev));
 
+  // The designs that are only in this browser, as cards: all it holds while the
+  // shelf can't be read, else those with no card there, and newer edits of a
+  // card that the shelf would not take.
+  function browserCards() {
+    if (!shelfData && !shelfAway) return [];
+    const there = new Set((shelfData ? shelfData.templates : []).map((c) => c.id));
+    return readDraftList().map((d) => ({ ...d, draft: readDraft(d.id) })).filter(({ id, draft }) => {
+      if (!draft) return false;
+      return !there.has(id) || (id !== draftId && refused(id, draft));
+    }).map(({ id, name, at, thumb, draft }) => ({ id, name, at, thumb, local: true, twin: there.has(id),
+      refused: refused(id, draft), canvas: draft.template.canvas, canvases: (draft.canvases || []).length }));
+  }
+
+  const refused = (id, draft) => shelfEntry(id).refused === (draft.rev || FIRST_REV);
+
+  // Designs removed here that never were on the shelf, or differ from its copy.
+  function browserRemoved() {
+    if (!shelfData && !shelfAway) return [];
+    const disk = shelfData ? [...shelfData.templates, ...shelfData.removed] : [];
+    return readRemoved().filter((d) => {
+      const draft = readDraft(d.id);
+      return draft && !disk.some((c) => c.id === d.id && c.rev === (draft.rev || FIRST_REV));
+    }).map((d) => ({ ...d, local: true }));
+  }
+
   function shelfCardRow(c) {
     const name = draftName(c);
     const current = c.id === draftId;
@@ -5252,54 +5173,68 @@
     if (badge) {
       badge.append(icon('fa-download'), ' v' + c.download.n + ' downloaded' + (c.download.at ? ' ' + day(c.download.at) : ''));
     }
+    if (c.local) {
+      const where = el('span', 'tpl-card-tag');
+      where.append(icon('fa-triangle-exclamation'), ' ' + (shelfAway ? 'Kept in this browser'
+        : 'Only in this browser' + (c.refused ? ': the shelf did not take it' : '')));
+      what.append(where);
+    }
     const acts = el('div', 'tpl-row-acts');
-    const versions = rowButton('rb-btn--outline ewok-btn--neutral', 'fa-clock-rotate-left', 'Versions (' + c.versions + ')',
-      'Versions of ' + name, () => showVersions(c));
+    const versions = c.local ? null : rowButton('rb-btn--outline ewok-btn--neutral', 'fa-clock-rotate-left',
+      'Versions (' + c.versions + ')', 'Versions of ' + name, () => showVersions(c));
     if (current) {
       li.classList.add('is-current');
       li.setAttribute('aria-current', 'true');
-      const tag = el('span', 'tpl-recent-now');
+      const tag = el('span', 'tpl-card-tag');
       tag.append(icon('fa-pen'), ' Editing now in this tab');
       what.append(tag);
-      acts.append(versions);
+      if (versions) acts.append(versions);
     } else {
-      const open = rowButton('rb-btn--outline ewok-btn--neutral', null, 'Open', 'Open ' + name, () => openCard(c));
-      const remove = rowButton('rb-btn--ghost tpl-recent-remove', 'fa-trash', 'Remove', 'Remove ' + name, () => removeCard(c));
+      const which = name + (c.twin ? ", this browser's copy" : ''); // two cards of one template
+      const open = rowButton('rb-btn--outline ewok-btn--neutral', null, 'Open', 'Open ' + which,
+        () => (c.local ? openLocal(c) : openCard(c)));
+      const remove = rowButton('rb-btn--ghost tpl-card-remove', 'fa-trash', 'Remove', 'Remove ' + which,
+        () => (c.local ? removeLocal(c) : removeCard(c)));
       remove.title = 'Remove';
-      acts.append(open, versions, remove);
+      // While the shelf can't be read, a design here may have a card there too: Remove waits.
+      acts.append(open, ...(versions ? [versions] : []), ...(shelfAway ? [] : [remove]));
     }
-    li.append(cardPicture(cardThumb(c)), what, ...(badge ? [badge] : []), acts); // the badge has a row of its own on a phone
+    const picture = cardPicture(c.local ? c.thumb : cardThumb(c));
+    if (c.local) picture.classList.add('is-local');
+    li.append(picture, what, ...(badge ? [badge] : []), acts); // the badge has a row of its own on a phone
     return li;
   }
 
   function removedCardRow(r) {
     const name = draftName(r);
-    const li = el('li', 'tpl-download');
-    const what = el('div', 'tpl-download-what');
-    what.append(el('strong', 'tpl-download-file', name),
-      el('span', 'tpl-download-when', 'Removed ' + when(r.removed) + ' · ' + count(r.layers, 'layer')),
-      el('span', 'tpl-download-when', 'Goes for good ' + day(r.goes)));
-    const acts = el('div', 'tpl-row-acts');
-    acts.append(rowButton('rb-btn--outline ewok-btn--neutral', 'fa-rotate-left', 'Restore', 'Restore ' + name,
-      () => restoreCard(r.key, name)));
-    li.append(what, acts);
-    return li;
+    if (r.local) {
+      const dated = Number.isFinite(r.removedAt);
+      return removedRow({ name, how: 'Removed' + (dated ? ' ' + when(r.removedAt) : '') + ' · Only in this browser',
+        goes: dated ? r.removedAt + KEEP_DAYS * DAY_MS : null,
+        restore: () => restoreLocal(r.id), forget: () => forgetLocal(r.id) });
+    }
+    return removedRow({ name, how: 'Removed ' + when(r.removed) + ' · ' + count(r.layers, 'layer'), goes: r.goes,
+      restore: () => restoreCard(r.key, name), forget: () => forgetCard(r.key, name) });
   }
 
   // focus: the aria-label of the button to land on after a redraw.
   function drawShelf(focus) {
-    const all = shelfData ? shelfData.templates : [];
-    const removed = shelfData ? shelfData.removed : [];
+    const mine = browserCards();
+    const all = [...(shelfData ? shelfData.templates : []), ...mine].sort((a, b) => b.at - a.at);
+    const goneAt = (r) => (r.local ? r.removedAt : r.removed) || 0;
+    const removed = [...(shelfData ? shelfData.removed : []), ...browserRemoved()].sort((a, b) => goneAt(b) - goneAt(a));
     const typed = $('#shelfSearch').value.trim();
     const q = typed.toLowerCase();
     const shown = all.filter((c) => !q || (draftName(c) + ' ' + canvasWords(c)).toLowerCase().includes(q));
     $('#shelfList').replaceChildren(...shown.map(shelfCardRow));
     $('#shelfEmpty').hidden = !shelfData || all.length > 0;
     const total = count(all.length, 'template');
-    $('#shelfCount').textContent = !shelfData || !all.length ? ''
-      : !shown.length ? 'No template has “' + typed + '” in its name or canvas. ' + total + ' on the shelf.'
+    const only = mine.length ? ' ' + mine.length + (mine.length === 1 ? ' is' : ' are') + ' only in this browser.' : '';
+    $('#shelfCount').textContent = !all.length ? ''
+      : !shown.length ? 'No template has “' + typed + '” in its name or canvas. ' + total + ' in the list.'
         : q ? 'Showing ' + shown.length + ' of ' + total + '.'
-          : total + ', the last edited first. EWOK saves each one to this computer as you work.';
+          : shelfAway ? total + ' kept in this browser, the last edited first.'
+            : total + ', the last edited first. EWOK saves each one to this computer as you work.' + only;
     $('#shelfRemoved').hidden = !removed.length;
     $('#shelfRemovedCount').textContent = removed.length;
     $('#shelfRemovedList').replaceChildren(...removed.map(removedCardRow));
@@ -5314,10 +5249,11 @@
       const resp = await fetch(SHELF_URL);
       const body = await readJson(resp);
       if (!resp.ok || !Array.isArray(body.templates)) throw new Error(body.error);
-      shelfData = { templates: body.templates, removed: Array.isArray(body.removed) ? body.removed : [] };
+      takeShelf(body);
       return true;
     } catch (err) {
       shelfData = null;
+      shelfAway = true;
       drawShelf();
       shelfLine('The shelf could not be read: EWOK is not answering. Is it still running? '
         + 'Designs edited here are kept in this browser meanwhile.');
@@ -5325,22 +5261,46 @@
     }
   }
 
+  // The shelf as just read. A design removed in another browser leaves this one
+  // too: the shelf's trash holds the same copy.
+  function takeShelf(body) {
+    shelfData = { templates: body.templates, removed: Array.isArray(body.removed) ? body.removed : [] };
+    shelfAway = false;
+    const there = new Set(shelfData.templates.map((c) => c.id));
+    dropLocal(shelfData.removed.filter((r) => r.id !== draftId && !there.has(r.id) && confirmed(r.id)
+      && shelfEntry(r.id).rev === r.rev && !isRemoved(r.id)).map((r) => r.id));
+  }
+
+  // Let go of this browser's copy of designs the shelf, or its trash, holds.
+  function dropLocal(ids) {
+    if (!ids.length) return;
+    try {
+      writeLists(readDraftList().filter((d) => !ids.includes(d.id)), readRemoved());
+      ids.forEach((id) => localStorage.removeItem(draftKey(id)));
+    } catch (err) { /* storage blocked: there is no copy */ }
+    ids.forEach((id) => noteShelf(id, () => null));
+  }
+
   function shelfView(versions) {
     $('#shelfMain').hidden = versions;
     $('#shelfVersions').hidden = !versions;
   }
 
-  // data: the shelf as just read (the page opened on it), else it is read now.
-  async function showShelf(data = null) {
+  // read: the page opened on the shelf as just read, else it is read now.
+  async function showShelf(read = false) {
     const dialog = $('#shelfDialog');
+    sweepRemoved();
     shelfView(false);
     shelfLine('');
     $('#shelfSearch').value = '';
-    shelfData = data;
+    if (!read) {
+      shelfData = null;
+      shelfAway = false;
+    }
     drawShelf();
     dialog.returnValue = '';
     if (!dialog.open) dialog.showModal();
-    if (data) return;
+    if (read) return;
     await flushShelf(); // so the card of the design on screen is as it is now
     await syncShelf();
     if (await loadShelf()) drawShelf();
@@ -5352,7 +5312,12 @@
     if (!kept && !untouched() && !replaceConfirm()) return;
     let doc;
     try {
-      if (unsaved(c.id) && await pushShelf(c.id) === 'offline') throw new Error('offline');
+      if (!isRemoved(c.id) && unsaved(c.id) && await pushShelf(c.id) === 'offline') throw new Error('offline');
+      // A copy here that the shelf has not taken gets a card of its own, so this one is not written over it.
+      if (readDraft(c.id) && !confirmed(c.id) && !forkDraft(c.id)) {
+        shelfLine('Not opened: newer edits of it are only in this browser, and ' + NOT_KEPT);
+        return;
+      }
       const resp = await fetch(cardUrl(c.id));
       doc = await readJson(resp);
       if (!resp.ok) {
@@ -5369,17 +5334,111 @@
       shelfLine('Not opened: that template could not be read.');
       return;
     }
+    // This browser's draft is the shelf's copy, so a reload comes back to it.
+    moveTo(c.id, draft, kept, () => keepLocal(c.id, draft, doc.at));
+  }
+
+  // Close the shelf and show a design. kept: the one on screen is safe, and the line says where.
+  function moveTo(id, draft, kept, ready) {
     const left = kept ? draftName(state.template) : null;
     $('#shelfDialog').close('opened');
     leaveDraft();
-    keepLocal(c.id, draft, doc.at); // this browser's draft is the shelf's copy, so a reload comes back to it
-    if (showDraft(c.id, draft)) ioStatus('Opened ' + draftName(draft.template) + '.' + (left ? ' ' + left + ' is on the shelf too.' : ''));
+    ready();
+    if (showDraft(id, draft)) ioStatus('Opened ' + draftName(draft.template) + '.' + (left ? ' ' + left + ' is kept under Open.' : ''));
+  }
+
+  // ── Cards of designs that are only in this browser ──
+
+  function openLocal(c) {
+    if (theirs) keepMine(); // edits held for Load or Keep mine
+    const draft = readDraft(c.id);
+    if (!draft) { // gone in another tab
+      drawShelf();
+      return;
+    }
+    const kept = currentKept();
+    if (!kept && !untouched() && !replaceConfirm()) return;
+    // With no card on the shelf, what it confirmed before does not count: the design is sent again.
+    moveTo(c.id, draft, kept, () => { if (!shelfAway && !c.twin) noteShelf(c.id, (e) => ({ ...e, rev: null })); });
+  }
+
+  function removeLocal(c) {
+    const name = draftName(c);
+    const list = readDraftList();
+    const entry = list.find((d) => d.id === c.id);
+    if (!entry) {
+      drawShelf();
+      return;
+    }
+    try {
+      writeLists(list.filter((d) => d !== entry), [{ ...entry, removedAt: Date.now() }, ...readRemoved()]);
+    } catch (err) {
+      shelfLine('Not removed: ' + NOT_KEPT);
+      return;
+    }
+    drawShelf();
+    sayRemoved(name, () => restoreLocal(c.id));
+  }
+
+  // Back among this browser's designs, and on to the shelf when it takes it.
+  async function restoreLocal(id) {
+    const gone = readRemoved();
+    const found = gone.find((d) => d.id === id);
+    if (!found) {
+      drawShelf();
+      return;
+    }
+    const { removedAt, full, ...entry } = found;
+    const list = readDraftList();
+    placeByDate(list, entry);
+    try {
+      writeLists(list, gone.filter((d) => d !== found), undefined, id);
+    } catch (err) {
+      shelfLine('Not restored: ' + NOT_KEPT);
+      return;
+    }
+    noteShelf(id, (e) => ({ ...e, rev: null })); // sent again, whatever the shelf confirmed before
+    await pushShelf(id);
+    const read = await loadShelf();
+    shelfLine('Restored ' + draftName(entry) + '.' + (read ? '' : ' EWOK is not answering, so it is in this browser only. '
+      + 'The shelf could not be read.'));
+    drawShelf('Open ' + draftName(entry));
+  }
+
+  function forgetLocal(id) {
+    const d = readRemoved().find((r) => r.id === id);
+    if (!d) {
+      drawShelf();
+      return;
+    }
+    const name = draftName(d);
+    if (!confirm('Delete ' + name + " forever? It can't be brought back.")) return;
+    if (!isRemoved(id) && readDraftList().some((r) => r.id === id)) {
+      shelfLine('Not deleted: ' + name + ' was restored in another tab.');
+    } else {
+      shelfLine(dropForGood([id]) ? 'Deleted ' + name + ' forever.' : 'Not deleted: ' + NOT_KEPT);
+    }
+    drawShelf();
+    focusRemoved();
+  }
+
+  // After a row of Recently removed is gone: its heading, or Search when that list is empty.
+  function focusRemoved() {
+    $($('#shelfRemoved').hidden ? '#shelfSearch' : '#shelfRemoved > summary').focus();
+  }
+
+  function sayRemoved(name, undo) {
+    shelfLine('Removed ' + name + '. It waits 30 days under Recently removed.',
+      { text: 'Undo', label: 'Undo removing ' + name, run: undo });
+    $('#shelfStatus .tpl-status-action').focus();
   }
 
   async function removeCard(c) {
     const name = draftName(c);
     let key;
     try {
+      // This browser's last edits go to disk first, so the trash holds them.
+      if (!isRemoved(c.id) && unsaved(c.id) && await pushShelf(c.id) === 'offline') throw new Error('offline');
       const resp = await fetch(cardUrl(c.id), { method: 'DELETE' });
       const body = await readJson(resp);
       if (!resp.ok) {
@@ -5391,11 +5450,10 @@
       shelfLine('Not removed: could not reach EWOK.');
       return;
     }
+    if (confirmed(c.id) && !isRemoved(c.id)) dropLocal([c.id]); // one design, one trash
     if (!await loadShelf()) return;
     drawShelf();
-    shelfLine('Removed ' + name + '. It waits 30 days under Recently removed.',
-      { text: 'Undo', label: 'Undo removing ' + name, run: () => restoreCard(key, name) });
-    $('#shelfStatus .tpl-status-action').focus();
+    sayRemoved(name, () => restoreCard(key, name));
   }
 
   async function restoreCard(key, name) {
@@ -5415,6 +5473,23 @@
     drawShelf('Open ' + name);
   }
 
+  // Delete one removed template, versions and all, before its 30 days are up.
+  async function forgetCard(key, name) {
+    if (!confirm('Delete ' + name + " and its versions forever? They can't be brought back.")) return;
+    let said;
+    try {
+      const resp = await fetch(SHELF_URL + '/removed/' + encodeURIComponent(key), { method: 'DELETE' });
+      said = resp.ok ? 'Deleted ' + name + ' forever.' : 'Not deleted: ' + (await readJson(resp)).error;
+    } catch (err) {
+      shelfLine('Not deleted: could not reach EWOK.');
+      return;
+    }
+    if (!await loadShelf()) return;
+    drawShelf();
+    shelfLine(said);
+    focusRemoved();
+  }
+
   // ── One card's versions ────────────────────────────
 
   const VERSION_WORDS = {
@@ -5430,6 +5505,15 @@
   }
 
   const versionContents = (v) => [count(v.layers, 'layer'), v.canvases > 1 && count(v.canvases, 'canvas')].filter(Boolean).join(', ');
+
+  // A version keeps the design, not its pictures: what became of those since.
+  function artWords({ changed, missing, unknown }) {
+    const are = (ids, one, more) => inWords(ids) + (ids.length === 1 ? one : more);
+    return [changed.length && are(changed, ' was replaced since', ' were replaced since'),
+      missing.length && are(missing, ' is not in the library any more', ' are not in the library any more'),
+      unknown.length && are(unknown, ' may be another picture now', ' may be other pictures now')
+        + ': EWOK did not note it when it kept this version'].filter(Boolean).join('. ') + '.';
+  }
 
   async function showVersions(c, said = '') {
     let body;
@@ -5466,6 +5550,11 @@
       what.append(el('span', 'tpl-download-when tpl-download-file',
         [v.file, v.sha256 && 'sha256 ' + v.sha256.slice(0, 12)].filter(Boolean).join(' · ')));
     }
+    if (v && v.art) {
+      const art = el('span', 'tpl-card-tag');
+      art.append(icon('fa-triangle-exclamation'), ' ' + artWords(v.art) + (v.art.changed.length ? " The picture shows today's." : ''));
+      what.append(art);
+    }
     const from = v ? words + ' from ' + when(at) : 'the design as it is now';
     const acts = el('div', 'tpl-row-acts');
     const show = rowButton('rb-btn--outline ewok-btn--neutral', showing ? 'fa-check' : 'fa-eye', showing ? 'Showing' : 'Preview',
@@ -5489,7 +5578,8 @@
     $('#versionList').replaceChildren(versionRow(null), ...versions.map(versionRow));
     const img = $('#versionImage');
     const src = picked ? cardUrl(card.id, '/versions/' + picked.id + '/thumb?size=large') : cardThumb(card, 'large');
-    const caption = versionWords(picked)[1] + ' · ' + (picked ? '' : 'Edited ') + when(picked ? picked.at : current.at);
+    const caption = versionWords(picked)[1] + ' · ' + (picked ? '' : 'Edited ') + when(picked ? picked.at : current.at)
+      + (picked && picked.art ? ' · ' + artWords(picked.art).slice(0, -1) : '');
     img.hidden = false;
     img.onerror = () => {
       img.hidden = true;
@@ -5502,13 +5592,21 @@
     if (to) to.focus();
   }
 
-  async function restoreVersion(v, from) {
+  // today: the person was told which pictures differ, and said to go ahead.
+  async function restoreVersion(v, from, today = false) {
     const { card } = versionData;
     const say = (text) => { $('#versionStatus').textContent = text; };
     let doc;
     try {
-      const resp = await fetch(cardUrl(card.id, '/versions/' + v.id + '/restore'), { method: 'POST' });
+      const resp = await fetch(cardUrl(card.id, '/versions/' + v.id + '/restore' + (today ? '?art=today' : '')), { method: 'POST' });
       doc = await readJson(resp);
+      if (resp.status === 409 && doc.art) {
+        if (confirm('Restore ' + from + '? ' + artWords(doc.art) + " The design comes back with the library's pictures as "
+          + "they are, today's. A replaced or deleted one waits 30 days under Assets, Recently deleted.")) {
+          await restoreVersion(v, from, true);
+        } else say('Not restored: the template is as it was.');
+        return;
+      }
       if (!resp.ok) {
         say('Not restored: ' + doc.error);
         return;
@@ -5540,7 +5638,8 @@
       const resp = await fetch(SHELF_URL);
       const body = resp.ok ? await readJson(resp) : {};
       if (Array.isArray(body.templates) && body.templates.length && !draftId && untouched()) {
-        showShelf({ templates: body.templates, removed: Array.isArray(body.removed) ? body.removed : [] });
+        takeShelf(body);
+        showShelf(true);
       }
     } catch (err) { /* EWOK away: the new template is on screen */ }
   }
@@ -5786,7 +5885,6 @@
     bindFleet();
     bindPreflight();
     bindDownloads();
-    bindRecent();
     bindShelf();
     bindDrafts();
     bindTabs();

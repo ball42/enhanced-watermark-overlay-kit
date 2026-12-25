@@ -9,7 +9,10 @@ import json
 
 import pytest
 
-ASK = "Start a new template? The current design stays in Recent templates, under More."
+import config
+from utils import shelf
+
+ASK = "Start a new template? The current design is kept: find it under Open."
 TAB_DRAFT = ("JSON.parse(localStorage.getItem('ewok-draft:'"
              " + (JSON.parse(sessionStorage.getItem('ewok-draft-tab')) || {}).id) || 'null')")
 DRAFT_LIST = "JSON.parse(localStorage.getItem('ewok-drafts') || '[]')"
@@ -132,6 +135,8 @@ def test_drafts_keep_the_ten_newest(page):
         }""")
     open_designer(page)
     assert page.input_value("#tplName") == "Old 0"  # a new tab opens the newest
+    page.wait_for_function("Object.values(JSON.parse(localStorage.getItem('ewok-shelf') || '{}'))"
+                           ".filter((e) => e.rev).length === 10")
     page.once("dialog", lambda d: d.accept())
     page.click("#moreActions > summary")
     page.click("#newTemplate")
@@ -140,9 +145,9 @@ def test_drafts_keep_the_ten_newest(page):
     assert len(drafts) == 10
     assert drafts[0]["name"] == "Fresh"
     assert "old9" not in [d["id"] for d in drafts]
-    # The eleventh waits with the removed designs, whole (test_template_recent.py).
-    assert page.evaluate("JSON.parse(localStorage.getItem('ewok-drafts-removed')).map((d) => d.id)") == ["old9"]
-    assert page.evaluate("localStorage.getItem('ewok-draft:old9')") is not None
+    # The eleventh is on the shelf, so it leaves the browser (test_template_one_shelf.py).
+    assert shelf.read(config.TEMPLATE_SHELF_FOLDER, "old9")["name"] == "Old 9"
+    assert page.evaluate("localStorage.getItem('ewok-draft:old9')") is None
 
 
 def test_the_single_draft_from_before_opens_once_and_moves_into_the_list(page):

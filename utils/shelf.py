@@ -11,6 +11,11 @@ value inside the JSON; no path is ever made from it.
 Every file is written to a .part beside it and renamed, so a crash or a full
 disk leaves the last good copy. Times are milliseconds and passed in.
 
+A version holds its design, not its pictures: those stay in the asset library,
+which every template shares. It notes the digest each one had (assets), so a
+later look can say which were replaced or are gone. art, passed in, gives
+{asset id: digest, or None when the library has no such file} for a body.
+
 Versions, the rule: one at each download (numbered), one of the copy being
 replaced when the newest version (or the card itself) is an hour old or more,
 one of the present design before a restore, and one of a design set aside for
@@ -174,7 +179,23 @@ def _counts(body):
     return {"layers": len(body["template"]["layers"]), "canvases": len(body["canvases"] or [])}
 
 
-def _keep_version(path, body, why, now, **extra):
+def art_changes(doc, now):
+    """What became of a version's pictures: ids that are changed, missing from
+    the library, or unknown (kept before digests were noted). None when all
+    are as they were. now: today's digests of the ids its design uses."""
+    noted = doc.get("assets") if isinstance(doc.get("assets"), dict) else {}
+    out = {"changed": [], "missing": [], "unknown": []}
+    for asset_id, digest in now.items():
+        if digest is None:
+            out["missing"].append(asset_id)
+        elif asset_id not in noted:
+            out["unknown"].append(asset_id)
+        elif noted[asset_id] != digest:
+            out["changed"].append(asset_id)
+    return out if any(out.values()) else None
+
+
+def _keep_version(path, body, why, now, art=None, **extra):
     """Write one version, then let go of what is past MAX_VERSIONS."""
     os.makedirs(os.path.join(path, VERSIONS), exist_ok=True)
     stamp = int(now)
@@ -184,6 +205,8 @@ def _keep_version(path, body, why, now, **extra):
             break
     doc = {"id": vid, "at": int(now), "why": why, "name": _name(body), "body": body}
     doc.update({k: v for k, v in extra.items() if v is not None})
+    if art:
+        doc["assets"] = art(body)
     _write(_version_path(path, vid), doc)
     _prune(path)
     return doc
@@ -221,7 +244,7 @@ def _newest_kept(path):
     return int(ids[0].split("-")[0]) if ids else None
 
 
-def save(folder, tid, body, rev, seen, now, at=None):
+def save(folder, tid, body, rev, seen, now, at=None, art=None):
     """Keep a design as the template's current copy.
 
     seen: the revs this design descends from. Raises Conflict, writing
@@ -254,7 +277,7 @@ def save(folder, tid, body, rev, seen, now, at=None):
         version = None
         since = _newest_kept(path) or current.get("created") or current["at"]
         if now - since >= HOUR:
-            version = _keep_version(path, current["body"], "hour", now)["id"]
+            version = _keep_version(path, current["body"], "hour", now, art=art)["id"]
         _write(os.path.join(path, CURRENT), dict(current, name=_name(body), rev=rev, at=now, body=body))
         return {"rev": rev, "at": now, "created": False, "same": False, "version": version}
 
@@ -281,8 +304,9 @@ def cards(folder):
     return sorted(out, key=lambda c: c["at"], reverse=True)
 
 
-def versions(folder, tid):
-    """A template's versions without their designs, newest first."""
+def versions(folder, tid, art=None):
+    """A template's versions without their designs, newest first. With art,
+    each says what became of its pictures (art_changes)."""
     path = _card_folder(folder, tid)
     out = []
     for vid in _version_ids(path) if path else []:
@@ -290,6 +314,7 @@ def versions(folder, tid):
         if doc:
             out.append({"id": vid, "at": doc.get("at"), "why": doc.get("why"), "n": doc.get("n"),
                         "file": doc.get("file"), "sha256": doc.get("sha256"), "name": doc.get("name") or "",
+                        "art": art_changes(doc, art(doc["body"])) if art else None,
                         **_counts(doc["body"])})
     return out
 
@@ -306,7 +331,7 @@ def version(folder, tid, vid):
     return doc
 
 
-def add_version(folder, tid, body, why, now, file=None, sha256=None):
+def add_version(folder, tid, body, why, now, file=None, sha256=None, art=None):
     """Keep a design as a version of a template on the shelf: what was just
     downloaded, or a tab's design set aside. None when there is no such card."""
     if why not in ("download", "set-aside"):
@@ -322,13 +347,13 @@ def add_version(folder, tid, body, why, now, file=None, sha256=None):
             n = (current.get("downloads") or 0) + 1
             extra = {"n": n, "file": file[:MAX_NAME] if isinstance(file, str) else None,
                      "sha256": sha256 if isinstance(sha256, str) and re.fullmatch(r"[0-9a-f]{64}", sha256) else None}
-        doc = _keep_version(path, body, why, now, **extra)
+        doc = _keep_version(path, body, why, now, art=art, **extra)
         if why == "download":
             _write(os.path.join(path, CURRENT), dict(current, downloads=n, downloaded=int(now)))
         return {"id": doc["id"], "n": doc.get("n")}
 
 
-def restore(folder, tid, vid, now):
+def restore(folder, tid, vid, now, art=None):
     """Make a version the current design. The design it replaces is kept as a
     version first. Returns the new current copy with kept (that version's id),
     or None when there is no such template or version."""
@@ -340,7 +365,7 @@ def restore(folder, tid, vid, now):
             return None
         kept = None
         if design(current["body"]) != design(old["body"]):
-            kept = _keep_version(path, current["body"], "before-restore", now)["id"]
+            kept = _keep_version(path, current["body"], "before-restore", now, art=art)["id"]
         doc = dict(current, name=_name(old["body"]), rev=new_rev(now), at=int(now), body=old["body"])
         _write(os.path.join(path, CURRENT), doc)
         return dict(doc, kept=kept)
@@ -395,7 +420,7 @@ def removed(folder):
     for key, tid, stamp in _trashed(folder):
         doc = _read_in(os.path.join(_trash(folder), key))
         if doc:
-            out.append({"key": key, "id": tid, "name": doc.get("name") or "", "removed": stamp,
+            out.append({"key": key, "id": tid, "rev": doc["rev"], "name": doc.get("name") or "", "removed": stamp,
                         "goes": stamp + TRASH_DAYS * DAY, **_counts(doc["body"])})
     return out
 
@@ -408,10 +433,25 @@ def put_back(folder, key):
         if not match_ or not os.path.isdir(os.path.join(_trash(folder), key)):
             return None
         target = _card_folder(folder, match_["id"])
+        if target and os.path.isdir(target) and os.listdir(target) == [THUMBS]:
+            shutil.rmtree(target)  # only pictures, drawn while the card was being removed
         if not target or os.path.exists(target):
             raise Taken(match_["id"])
         os.replace(os.path.join(_trash(folder), key), target)
         return match_["id"]
+
+
+def delete_forever(folder, key):
+    """Delete one removed template and its versions for good. False when key
+    is not that of a template in the trash; nothing else is ever touched."""
+    if not isinstance(key, str) or not TRASHED.fullmatch(key):
+        return False
+    path = os.path.join(_trash(folder), key)
+    with LOCK:
+        if os.path.islink(path) or not os.path.isdir(path):
+            return False
+        shutil.rmtree(path)
+        return True
 
 
 def empty_trash(folder, now, clock_ok):

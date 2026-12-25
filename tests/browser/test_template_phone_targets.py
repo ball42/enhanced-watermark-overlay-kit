@@ -144,18 +144,23 @@ def downloads_cleared(page, tmp_path):
     page.click("#downloadsClear")
 
 
-def recent_templates(page, tmp_path):
+def shelf_of_this_browser(page, tmp_path):
+    """Designs only this browser holds, and one removed here, with EWOK away."""
+    page.context.route("**/api/template/shelf**", lambda route: route.abort())
+    page.context.route("**/api/template/shelf/**", lambda route: route.abort())
     for name in ("Front office iPads", "Library kiosk", "Science wing"):
         page.fill("#tplName", name)
         page.once("dialog", lambda d: d.accept())
         page.click("#moreActions > summary")
         page.click("#newTemplate")
     page.fill("#tplName", "Lobby")
-    page.click("#moreActions > summary")
-    page.click("#showRecent")
-    page.click('[aria-label="Remove Science wing"]')
-    page.click('[aria-label="Remove Library kiosk"]')
-    page.click("#recentRemoved > summary")
+    page.evaluate("""() => { const list = JSON.parse(localStorage.getItem('ewok-drafts'));
+      const last = list.pop();
+      localStorage.setItem('ewok-drafts-removed', JSON.stringify([{ ...last, removedAt: Date.now() }]));
+      localStorage.setItem('ewok-drafts', JSON.stringify(list)); }""")
+    page.click("#openShelf")
+    page.wait_for_selector('[aria-label="Open Science wing"]')
+    page.click("#shelfRemoved > summary")
 
 
 def deleted_assets(page, tmp_path):
@@ -221,7 +226,10 @@ def shelf_design(name, color="#0B2545"):
 def seed_shelf():
     folder, t0 = config.TEMPLATE_SHELF_FOLDER, 1_700_000_000_000
     shelf.save(folder, "a1", shelf_design("Front office iPads"), "r1", [], t0)
-    shelf.add_version(folder, "a1", shelf_design("Front office iPads"), "download", t0 + 1,
+    crest = shelf_design("Front office iPads")  # its picture is gone, so the row says so
+    crest["template"]["layers"].append({"type": "image", "asset": "school-crest-with-a-long-name",
+                                        "box": {"x": 0.3, "y": 0.1, "w": 0.4, "h": 0.2}})
+    shelf.add_version(folder, "a1", crest, "download", t0 + 1,
                       file="front-office-ipads.brander.json", sha256="ab" * 32)
     shelf.save(folder, "a1", shelf_design("Front office iPads", "#14532D"), "r2", ["r1"], t0 + 2)
     shelf.add_version(folder, "a1", shelf_design("Front office iPads", "#7C2D12"), "set-aside", t0 + 3)
@@ -271,7 +279,7 @@ def shelf_not_saved(page, tmp_path):
 
 
 STATES = [as_first_opened, shelf_empty, shelf_cards, shelf_removed, shelf_versions, shelf_not_saved, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
-          a_layer("panel"), more_menu, preflight, downloads, downloads_cleared, recent_templates,
+          a_layer("panel"), more_menu, preflight, downloads, downloads_cleared, shelf_of_this_browser,
           deleted_assets, devices_tab, stress_tab,
           warnings_and_saved_sample, a_bad_and_a_clear_colour, roles, a_set, a_device_list]
 
