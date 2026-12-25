@@ -46,6 +46,10 @@ EWOK is a single Flask process that runs on one person's computer. It has two pa
 
 The same code is vendored into JAWA's Brander feature. This is deliberate: because the preview and the device wallpaper run the same renderer on the same Pillow version, the preview is what a device receives.
 
+## The shelf
+
+Every design is saved to disk as it is edited: `views/shelf_api.py` (`/api/template/shelf`) over `utils/shelf.py`. The shelf is one folder per template under the EWOK data folder (`template_shelf`, beside the asset library), holding `current.json`, `versions/` and the cached pictures. The browser's draft in `localStorage` stays the first copy; the page sends it to the shelf 700 ms after an edit and treats it as saved only when the shelf answers 200 for that rev. A save names the revs it descends from, and the shelf refuses one that does not descend from its copy, so two editors of one template never write over each other: both designs are kept, as two cards or as a version. Files are written by rename, a template's name never becomes a path, and a removed template waits 30 days in the shelf's `.trash/`.
+
 ## Export and import
 
 - `/api/template/package` produces a single `.brander.json` file for JAWA's template store. It records the wallrender version used (`wallrender`) and the lowest release that renders every feature the template uses (`requires_wallrender`).

@@ -6,7 +6,9 @@ import io
 
 import pytest
 
+import config
 from tests.conftest import make_test_image
+from utils import shelf
 
 # Controls a person can tap now. A checkbox, radio or file input counts as the
 # label around it. Not counted: the boxes drawn on the wallpaper (they are as
@@ -210,7 +212,65 @@ def a_device_list(page, tmp_path):
     page.wait_for_function("document.querySelectorAll('#fleetSheet > li').length === 12")
 
 
-STATES = [as_first_opened, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
+def shelf_design(name, color="#0B2545"):
+    return {"template": {"schema_version": 1, "name": name, "canvas": {"width": 1290, "height": 2796},
+                         "background": {"color": color}, "layers": []},
+            "roleLabels": {}, "canvases": None, "active": 0}
+
+
+def seed_shelf():
+    folder, t0 = config.TEMPLATE_SHELF_FOLDER, 1_700_000_000_000
+    shelf.save(folder, "a1", shelf_design("Front office iPads"), "r1", [], t0)
+    shelf.add_version(folder, "a1", shelf_design("Front office iPads"), "download", t0 + 1,
+                      file="front-office-ipads.brander.json", sha256="ab" * 32)
+    shelf.save(folder, "a1", shelf_design("Front office iPads", "#14532D"), "r2", ["r1"], t0 + 2)
+    shelf.add_version(folder, "a1", shelf_design("Front office iPads", "#7C2D12"), "set-aside", t0 + 3)
+    shelf.save(folder, "b2", shelf_design("Science wing loaner tablets for the autumn term"), "r1", [], t0 + 4)
+    shelf.save(folder, "c3", shelf_design("Library kiosk"), "r1", [], t0 + 5)
+
+
+def open_the_shelf(page):
+    page.click("#openShelf")
+    page.wait_for_function("document.querySelector('#shelfList').children.length > 0"
+                           " || !document.querySelector('#shelfEmpty').hidden")
+
+
+def shelf_empty(page, tmp_path):
+    open_the_shelf(page)
+
+
+def shelf_cards(page, tmp_path):
+    seed_shelf()
+    page.fill("#tplName", "Lobby")
+    page.wait_for_function("document.querySelector('#shelfState').textContent.includes('Saved')")
+    open_the_shelf(page)
+    page.wait_for_function("[...document.querySelectorAll('#shelfList img')].every((i) => i.complete)")
+
+
+def shelf_removed(page, tmp_path):
+    seed_shelf()
+    open_the_shelf(page)
+    page.click('[aria-label="Remove Library kiosk"]')
+    page.wait_for_selector('[aria-label="Undo removing Library kiosk"]')
+    page.click("#shelfRemoved > summary")
+
+
+def shelf_versions(page, tmp_path):
+    seed_shelf()
+    open_the_shelf(page)
+    page.click('[aria-label="Versions of Front office iPads"]')
+    page.wait_for_selector("#versionList li >> nth=2")
+    page.click("#versionList li >> nth=1 >> button >> nth=0")
+    page.wait_for_function("document.querySelector('#versionImage').complete")
+
+
+def shelf_not_saved(page, tmp_path):
+    page.route("**/api/template/shelf/**", lambda route: route.abort())
+    page.fill("#tplName", "Lobby")
+    page.wait_for_function("document.querySelector('#shelfState').textContent.includes('Not saved')")
+
+
+STATES = [as_first_opened, shelf_empty, shelf_cards, shelf_removed, shelf_versions, shelf_not_saved, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
           a_layer("panel"), more_menu, preflight, downloads, downloads_cleared, recent_templates,
           deleted_assets, devices_tab, stress_tab,
           warnings_and_saved_sample, a_bad_and_a_clear_colour, roles, a_set, a_device_list]

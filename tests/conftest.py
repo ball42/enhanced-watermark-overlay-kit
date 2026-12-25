@@ -18,6 +18,8 @@ def no_real_library(tmp_path, monkeypatch):
     import config
     monkeypatch.setattr(config, "TEMPLATE_ASSETS_FOLDER", str(tmp_path / "template_assets"))
     monkeypatch.setattr(config, "LEGACY_ASSETS_FOLDER", str(tmp_path / "legacy_template_assets"))
+    # Nor a real shelf: the designer saves every design there.
+    monkeypatch.setattr(config, "TEMPLATE_SHELF_FOLDER", str(tmp_path / "template_shelf"))
 
 
 @pytest.fixture()

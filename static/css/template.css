@@ -2056,6 +2056,272 @@ button.tpl-fleet-fact-link {
   }
 }
 
+/* ── The shelf: every template on this computer, as cards ── */
+
+.tpl-shelf {
+  width: min(1080px, calc(100vw - 2 * var(--space-md)));
+  max-height: calc(100dvh - 2 * var(--space-md));
+  overflow-y: auto;
+}
+
+.tpl-shelf-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-sm) var(--space-md);
+  margin: var(--space-sm) 0;
+}
+
+.tpl-shelf-search {
+  flex: 1 1 14rem;
+  margin: 0;
+}
+
+.tpl-shelf-search input {
+  width: 100%;
+}
+
+.tpl-shelf-bar .rb-btn {
+  min-height: 44px;
+}
+
+.tpl-shelf-grid {
+  list-style: none;
+  margin: var(--space-md) 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  gap: var(--space-md);
+}
+
+.tpl-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--space-sm);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+/* The card open in this tab: the words say so; the frame adds weight. */
+.tpl-card.is-current {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary);
+}
+
+/* A phone and a square iPad canvas side by side: each whole, on the same mat. */
+.tpl-card-thumb {
+  display: grid;
+  place-items: center;
+  height: 220px;
+  padding: var(--space-sm);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-text-muted);
+}
+
+.tpl-card-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  min-height: 0;
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+}
+
+.tpl-card-thumb.is-blank {
+  gap: var(--space-xs);
+  align-content: center;
+  font-size: 0.85rem;
+  text-align: center;
+}
+
+.tpl-card-what {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tpl-card-name {
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.tpl-card > .rb-badge {
+  align-self: flex-start;
+}
+
+.tpl-card .tpl-row-acts .rb-btn:first-child {
+  flex: 1;
+}
+
+.tpl-shelf-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-sm);
+  margin: var(--space-md) 0;
+  padding: var(--space-xl) var(--space-md);
+  border: 2px dashed var(--color-border-hover);
+  border-radius: var(--radius-lg);
+  text-align: center;
+}
+
+.tpl-shelf-empty i {
+  font-size: 2rem;
+  color: var(--color-text-muted);
+}
+
+.tpl-shelf-empty p {
+  margin: 0;
+  max-width: 34rem;
+}
+
+/* One card's versions: the picked one large, the list beside it. */
+.tpl-versions-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+  margin: var(--space-sm) 0;
+}
+
+.tpl-versions-head h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  overflow-wrap: anywhere;
+}
+
+.tpl-versions-head .rb-btn {
+  min-height: 44px;
+}
+
+.tpl-versions {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) minmax(0, 1fr);
+  gap: var(--space-lg);
+  align-items: start;
+}
+
+.tpl-version-view {
+  position: sticky;
+  top: 0;
+  margin: 0;
+  display: grid;
+  justify-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+}
+
+.tpl-version-view img {
+  max-width: 100%;
+  max-height: min(60vh, 520px);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+}
+
+.tpl-version-view figcaption {
+  font-size: 0.9rem;
+  font-weight: 600;
+  text-align: center;
+}
+
+.tpl-version-list {
+  margin-top: 0;
+}
+
+.tpl-version-list .tpl-download {
+  flex-wrap: wrap;
+  padding: var(--space-sm);
+}
+
+.tpl-version-list .tpl-download-what {
+  flex-basis: 11rem;
+}
+
+/* The version in the large picture: the button says "Showing"; the bar adds weight. */
+.tpl-version-list .tpl-download.is-shown {
+  border-left: 3px solid var(--color-primary);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-light);
+}
+
+.tpl-version-why {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+}
+
+/* Saved or not, by the name: a glyph and words, never colour alone. */
+.tpl-shelf-state {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--color-text-muted);
+}
+
+.tpl-shelf-state:empty {
+  display: none;
+}
+
+/* Not saved: the reason, on a line of its own under the name. */
+.tpl-actionbar .tpl-actionbar-name:has(.is-late) {
+  flex-wrap: wrap;
+}
+
+.tpl-shelf-state.is-late {
+  flex-basis: 100%;
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+@media (max-width: 700px) {
+  /* A row per card: the picture left, the words right, the buttons under both. */
+  .tpl-shelf-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tpl-card {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr);
+    column-gap: var(--space-md);
+  }
+
+  .tpl-card-thumb {
+    height: 132px;
+    padding: var(--space-xs);
+  }
+
+  .tpl-card > .rb-badge,
+  .tpl-card .tpl-row-acts {
+    grid-column: 1 / -1;
+  }
+
+  .tpl-card > .rb-badge {
+    justify-self: start;
+  }
+
+  .tpl-versions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tpl-version-view {
+    position: static;
+  }
+
+  .tpl-version-view img {
+    max-height: 300px;
+  }
+}
+
 /* ── Template sets: canvas tabs, twin frames, linked or own ── */
 
 .tpl-canvas-bar {
@@ -2354,8 +2620,17 @@ button.tpl-fleet-fact-link {
   #templateEditor :is(small, .rb-badge, .tpl-actionbar-name label, .tpl-box label, .tpl-variant-key, .tpl-variant-list label,
     .tpl-device-grid figcaption, .tpl-saved-sub, .tpl-fleet *, .tpl-fleet-summary :not(.tpl-fleet-figure, .tpl-fleet-figure-of, i),
     .tpl-fleet-progress-text, .tpl-preflight-verdict, .tpl-download-when, .tpl-recent-now, .tpl-download-sha, .tpl-canvas-bar-label,
-    .tpl-frame-cap) {
+    .tpl-frame-cap, .tpl-shelf-state, .tpl-card-thumb span, .tpl-version-view figcaption) {
     font-size: 0.875rem;
+  }
+
+  /* Saved or not, on a line of its own under the name, so the name keeps its width. */
+  .tpl-actionbar .tpl-actionbar-name {
+    flex-wrap: wrap;
+  }
+
+  .tpl-shelf-state {
+    flex-basis: 100%;
   }
 
   /* At 200% text a row wraps rather than push its last button off the side. */

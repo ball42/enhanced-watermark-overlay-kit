@@ -91,7 +91,8 @@
   let draftRev = null; // what this tab last wrote to it
   let theirs = null; // another tab's newer version of this draft, waiting on Load or Keep mine
 
-  const newDraftId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  // Also the template's folder on the shelf: lower-case letters and digits around one hyphen.
+  const newDraftId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8) || '0'}`;
   const draftKey = (id) => DRAFT_PREFIX + id;
 
   function parseJson(text) {
@@ -229,6 +230,7 @@
       storeDraft({ ...body, rev: draftRev }, !same);
     }
     rememberTab();
+    queueShelf(); // and to disk, a moment after the last edit
   }
 
   // What the preview draws, to tell whether the image shown is this design.
@@ -343,6 +345,7 @@
     draftRev = null;
     settleTheirs();
     rememberTab();
+    queueShelf();
   }
 
   function settleTheirs() {
@@ -380,21 +383,37 @@
         return;
       }
       theirs = other;
-      $('#draftConflict').hidden = false;
+      showConflict(false);
     });
-    $('#draftLoad').addEventListener('click', () => {
+    $('#draftLoad').addEventListener('click', async () => {
       const t = theirs;
+      if (!t) {
+        settleTheirs();
+        return;
+      }
+      // The shelf's copy replaces this tab's design, so that is filed as a
+      // version of the card first; while it can't be, nothing is loaded.
+      if (t.disk && !await setAside()) {
+        ioStatus('Not loaded: EWOK is not answering, so your design could not be set aside first. Try again, or Keep mine.');
+        return;
+      }
       settleTheirs();
-      if (!t) return;
+      if (t.disk) keepLocal(draftId, t, t.at);
       loadTemplate(t.template, t.roleLabels, t.canvases, t.active);
       dirty = false;
       resetHistory();
-      ioStatus('Loaded the design from the other tab.');
+      ioStatus(t.disk ? 'Loaded the template from the shelf. Yours is kept in its Versions, as “Set aside”.'
+        : 'Loaded the design from the other tab.');
       $('#tplName').focus();
     });
     $('#draftKeep').addEventListener('click', () => {
+      const t = theirs;
+      const old = draftId;
       keepMine();
-      ioStatus("Kept your design as a separate draft. The other tab's design is kept too.");
+      // This browser's draft of the old card becomes the shelf's copy, so it is not sent again.
+      if (t && t.disk) keepLocal(old, t, t.at);
+      ioStatus(t && t.disk ? 'Kept your design as a separate template. The other one is on the shelf too.'
+        : "Kept your design as a separate draft. The other tab's design is kept too.");
       $('#tplName').focus();
     });
   }
@@ -4225,6 +4244,7 @@
       const file = e.target.files[0];
       e.target.value = '';
       if (!file) return;
+      if ($('#shelfDialog').open) $('#shelfDialog').close('opened');
       // Asked before anything is posted, so Cancel changes nothing: not the
       // form, the draft or the asset library.
       if (!untouched() && !replaceConfirm()) return;
@@ -4258,7 +4278,9 @@
       const skipped = body.skipped && body.skipped.length ? ` Skipped: ${body.skipped.join('; ')}.` : '';
       const what = body.set ? ` A set of ${body.set.canvases.length} canvases: `
         + `${body.set.canvases.map((c) => c.label).join(', ')}.` : '';
-      ioStatus(`Opened ${file.name}.${what}${added}${replaced}${kept}${skipped}`, replacedIds.length ? {
+// Opening a file makes a card on the shelf, once.
+      const there = await adoptOpened() ? ' It is already on the shelf, so this is that template.' : '';
+      ioStatus(`Opened ${file.name}.${what}${added}${replaced}${kept}${skipped}${there}`, replacedIds.length ? {
         text: 'Undo', label: `Put back the library's ${inWords(replacedIds)}`, run: () => undoReplace(replacedIds),
       } : null);
     });
@@ -4266,6 +4288,7 @@
     // A failure, including EWOK no longer running, is said in words.
     const exportVia = (url, ext, done) => async () => {
       const t = exportable();
+      const sent = draftBody(); // what the download holds, for its version on the shelf
       let resp;
       let sha256 = null;
       try {
@@ -4287,6 +4310,7 @@
       }
       dirty = false;
       const file = `${slug(t.name)}.${ext}`;
+      keepDownload(file, sha256, sent);
       if (sha256) {
         rememberDownload(file, sha256);
         ioStatus(`Downloaded ${file} · sha256 ${sha256.slice(0, 12)} · ${clock(Date.now())}: ${done}`);
@@ -4300,6 +4324,7 @@
     // A set is one download: a template per canvas, the set to open again, and the assets.
     const setExport = async () => {
       const tset = exportableSet();
+      const sent = draftBody();
       const file = `${slug(tset.name)}-set.zip`;
       try {
         const resp = await fetch('/api/template/set-export', {
@@ -4318,6 +4343,7 @@
         return;
       }
       dirty = false;
+      keepDownload(file, null, sent);
       ioStatus(`Downloaded ${file}: ${tset.canvases.length} templates (${tset.canvases.map((c) => c.label).join(', ')}). `
         + "Copy its files into Brander's assets folder, and pick each template by device model. Open the .zip here to change the set.");
     };
@@ -4329,11 +4355,13 @@
         const tset = exportableSet();
         saveBlob(new Blob([JSON.stringify(tset, null, 2) + '\n'], { type: 'application/json' }), `${slug(tset.name)}.set.json`);
         dirty = false;
+        keepDownload(`${slug(tset.name)}.set.json`, null, draftBody());
         return;
       }
       const t = exportable();
       saveBlob(new Blob([JSON.stringify(t, null, 2) + '\n'], { type: 'application/json' }), `${slug(t.name)}.json`);
       dirty = false;
+      keepDownload(`${slug(t.name)}.json`, null, draftBody());
     });
   }
 
@@ -4911,6 +4939,635 @@
     dialog.addEventListener('close', () => $(dialog.returnValue === 'opened' ? '#tplName' : '#moreActions > summary').focus());
   }
 
+  // ── The shelf: every design saved to disk ──────────
+  // The browser's draft comes first and stays; SHELF_DELAY after an edit the
+  // design is also sent to EWOK's shelf (utils/shelf.py), one folder per
+  // template under the draft's id. SHELF_KEY holds, per id, the rev the disk
+  // confirmed and the revs sent (line): a save carries them as "seen", and
+  // the shelf refuses one that does not descend from its copy (409), so two
+  // editors of one template never write over each other. A design counts as
+  // saved only when the answer was 200 for its rev; until then it is sent
+  // again after an edit, every SHELF_RETRY while EWOK is away, and on the
+  // next page load, which is also how drafts from before the shelf get there.
+
+  const SHELF_URL = '/api/template/shelf';
+  const SHELF_KEY = 'ewok-shelf';
+  const SHELF_DELAY = 700;
+  const SHELF_RETRY = 5000;
+  const LINE_MAX = 20;
+  const FIRST_REV = 'r0'; // for a draft from before drafts had revs
+  const shelfMem = {}; // the same as SHELF_KEY, for a browser that keeps nothing
+  let shelfTimer = null;
+  let shelfBusy = Promise.resolve(); // one request to the shelf at a time
+  let shelfOutcome = null;
+
+  const cardUrl = (id, rest = '') => SHELF_URL + '/' + encodeURIComponent(id) + rest;
+  const jsonPost = (body, method = 'POST') => ({ method, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body) });
+
+  function readShelfMap() {
+    const map = readStored(localStorage, SHELF_KEY);
+    return map && typeof map === 'object' && !Array.isArray(map) ? map : {};
+  }
+
+  function shelfEntry(id) {
+    const e = readShelfMap()[id] || shelfMem[id];
+    return e && typeof e === 'object' ? { ...e, line: Array.isArray(e.line) ? e.line : [] } : { rev: null, line: [] };
+  }
+
+  function noteShelf(id, change) {
+    const next = change(shelfEntry(id));
+    if (next) shelfMem[id] = next; else delete shelfMem[id];
+    try {
+      const map = readShelfMap();
+      if (next) map[id] = next; else delete map[id];
+      Object.keys(map).forEach((k) => { if (k !== id && localStorage.getItem(draftKey(k)) === null) delete map[k]; });
+      localStorage.setItem(SHELF_KEY, JSON.stringify(map));
+    } catch (err) { /* storage blocked: this tab remembers */ }
+  }
+
+  // What to send for an id: this tab's design from the form, another from its draft.
+  function shelfDesign(id) {
+    if (id === draftId) return theirs ? null : { ...draftBody(), rev: draftRev || FIRST_REV };
+    const d = readDraft(id);
+    return d ? { template: d.template, roleLabels: d.roleLabels, canvases: d.canvases, active: d.active,
+      rev: d.rev || FIRST_REV } : null;
+  }
+
+  function unsaved(id) {
+    const d = shelfDesign(id);
+    const e = shelfEntry(id);
+    return Boolean(d) && e.rev !== d.rev && e.refused !== d.rev;
+  }
+
+  // Send one design. 'saved', 'offline' (EWOK away: try again), 'conflict'
+  // (this tab must pick), 'forked' (kept as a card of its own), 'refused'
+  // (the shelf will not take it: it stays in this browser) or 'none'.
+  async function pushShelf(id, keepalive = false) {
+    const d = shelfDesign(id);
+    if (!d) return id === draftId && theirs ? 'conflict' : 'none';
+    const { rev, ...body } = d;
+    const entry = shelfEntry(id);
+    if (entry.rev === rev) return 'saved';
+    if (entry.refused === rev) return 'refused';
+    noteShelf(id, (e) => ({ ...e, line: [...e.line.filter((r) => r !== rev), rev].slice(-LINE_MAX) }));
+    const listed = readDraftList().find((x) => x.id === id);
+    let resp;
+    let answer;
+    try {
+      resp = await fetch(cardUrl(id), { ...jsonPost({ body, rev, seen: entry.line, at: listed ? listed.at : null }, 'PUT'),
+        keepalive });
+      answer = await readJson(resp);
+    } catch (err) {
+      return 'offline';
+    }
+    if (resp.ok) {
+      noteShelf(id, (e) => ({ rev, line: e.line }));
+      return 'saved';
+    }
+    if (resp.status === 409 && answer.current) return shelfConflict(id, answer.current);
+    if ([400, 404, 413].includes(resp.status)) {
+      noteShelf(id, (e) => ({ ...e, refused: rev }));
+      return 'refused';
+    }
+    return 'offline';
+  }
+
+  // The shelf's copy is not one this design descends from. In this tab: Load
+  // or Keep mine. Not open here: it becomes a card of its own, so both stay.
+  function shelfConflict(id, current) {
+    const other = current.body && parseDraft({ ...current.body, rev: current.rev });
+    if (!other) return 'refused';
+    if (id !== draftId) return forkDraft(id) ? 'forked' : 'refused';
+    theirs = { ...other, disk: true, at: current.at };
+    showConflict(true);
+    return 'conflict';
+  }
+
+  function forkDraft(id) {
+    const mine = readStored(localStorage, draftKey(id));
+    if (!mine) return false;
+    const fresh = newDraftId();
+    try {
+      put(draftKey(fresh), mine);
+      writeLists(readDraftList().map((d) => (d.id === id ? { ...d, id: fresh } : d)), readRemoved());
+      localStorage.removeItem(draftKey(id));
+    } catch (err) {
+      return false;
+    }
+    noteShelf(id, () => null);
+    return true;
+  }
+
+  // Make this browser's draft of an id the shelf's copy (d: a parsed draft with its rev).
+  function keepLocal(id, d, at) {
+    try {
+      put(draftKey(id), { template: d.template, roleLabels: d.roleLabels, canvases: d.canvases, active: d.active,
+        rev: d.rev, at });
+      const list = readDraftList();
+      const i = list.findIndex((x) => x.id === id);
+      const entry = { id, name: d.template.name || '', at, thumb: i >= 0 ? list[i].thumb : '' };
+      if (i >= 0) list[i] = entry;
+      else {
+        const before = list.findIndex((x) => !(x.at > at));
+        list.splice(before < 0 ? list.length : before, 0, entry);
+      }
+      writeLists(list, readRemoved().filter((x) => x.id !== id));
+    } catch (err) { /* storage full or blocked: the shelf has it */ }
+    noteShelf(id, () => ({ rev: d.rev || FIRST_REV, line: [d.rev || FIRST_REV] }));
+  }
+
+  const SHELF_WORDS = {
+    saved: ['fa-check', 'Saved to the shelf'],
+    saving: ['fa-rotate', 'Saving…'],
+    offline: ['fa-triangle-exclamation', 'Not saved to the shelf yet: EWOK is not answering. '
+      + 'The design is kept in this browser, and EWOK takes it when it is back.'],
+    conflict: ['fa-triangle-exclamation', 'Not saved: this template was changed somewhere else. Pick Load or Keep mine.'],
+    refused: ['fa-triangle-exclamation', 'Not on the shelf: this design is kept in this browser only.'],
+  };
+  const SHELF_LATE = ['offline', 'conflict', 'refused'];
+
+  // By the name: where this design is. The line is rewritten at each edit,
+  // so only a change for the worse, or back, is spoken.
+  function sayShelfState(outcome) {
+    const words = SHELF_WORDS[outcome];
+    const line = $('#shelfState');
+    const wasLate = SHELF_LATE.includes(shelfOutcome);
+    const late = SHELF_LATE.includes(outcome);
+    shelfOutcome = words ? outcome : null;
+    line.classList.toggle('is-late', late);
+    if (words) line.replaceChildren(icon(words[0]), ' ' + words[1]);
+    else line.replaceChildren();
+    if (late && (!wasLate || $('#shelfAnnounce').textContent !== words[1])) $('#shelfAnnounce').textContent = words[1];
+    else if (!late && wasLate) $('#shelfAnnounce').textContent = outcome === 'saved' ? 'Saved to the shelf.' : '';
+  }
+
+  // After an edit, or when the form shows another design.
+  function queueShelf() {
+    clearTimeout(shelfTimer);
+    shelfTimer = null;
+    if (!draftId) {
+      sayShelfState(null);
+      return;
+    }
+    if (theirs) return;
+    const e = shelfEntry(draftId);
+    const rev = draftRev || FIRST_REV;
+    if (e.rev === rev || e.refused === rev) {
+      sayShelfState(e.rev === rev ? 'saved' : 'refused');
+      return;
+    }
+    sayShelfState(shelfOutcome === 'offline' ? 'offline' : 'saving');
+    shelfTimer = setTimeout(flushShelf, SHELF_DELAY);
+  }
+
+  // Send this tab's design now. Resolves when the shelf has answered.
+  function flushShelf() {
+    clearTimeout(shelfTimer);
+    shelfTimer = null;
+    const id = draftId;
+    shelfBusy = shelfBusy.then(async () => {
+      if (!id) return;
+      const outcome = await pushShelf(id);
+      if (id !== draftId) return;
+      if (outcome === 'saved' && unsaved(id)) return; // edited meanwhile: its own save is queued
+      sayShelfState(outcome);
+      if (outcome === 'offline' && !shelfTimer) shelfTimer = setTimeout(flushShelf, SHELF_RETRY);
+    }).catch(() => {});
+    return shelfBusy;
+  }
+
+  // Every other design this browser holds that the shelf has not confirmed.
+  function syncShelf() {
+    shelfBusy = shelfBusy.then(async () => {
+      const tried = new Set();
+      for (;;) {
+        const next = readDraftList().find((d) => !tried.has(d.id) && d.id !== draftId && unsaved(d.id));
+        if (!next) break;
+        tried.add(next.id);
+        if (await pushShelf(next.id) === 'offline') break;
+      }
+    }).catch(() => {});
+    return shelfBusy;
+  }
+
+  const CONFLICT_WORDS = {
+    tab: "Another tab changed this design. This tab's edits wait until you pick: Load shows the other tab's version, "
+      + 'Keep mine keeps yours as a separate draft.',
+    disk: "Another tab or browser changed this template on the shelf. This tab's edits wait until you pick: "
+      + 'Load shows that version and keeps yours in its Versions, Keep mine keeps yours as a separate template.',
+  };
+
+  function showConflict(disk) {
+    $('#draftConflictText').textContent = disk ? CONFLICT_WORDS.disk : CONFLICT_WORDS.tab;
+    $('#draftConflict').hidden = false;
+    if (disk) sayShelfState('conflict');
+  }
+
+  // This tab's design, kept as a version of the card before the shelf's copy is loaded over it.
+  async function setAside() {
+    try {
+      const resp = await fetch(cardUrl(draftId, '/versions'), jsonPost({ body: draftBody(), why: 'set-aside' }));
+      return resp.ok;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  // What was just downloaded becomes a numbered version of its card.
+  async function keepDownload(file, sha256, body) {
+    const id = draftId;
+    if (!id || theirs) return;
+    await flushShelf();
+    try {
+      await fetch(cardUrl(id, '/versions'), jsonPost({ body, why: 'download', file, sha256 }));
+    } catch (err) { /* the download itself worked; the shelf keeps the design either way */ }
+  }
+
+  // An opened file becomes a card, or lands on the card that already holds
+  // the same design. True when it was there already.
+  async function adoptOpened() {
+    try {
+      const resp = await fetch(SHELF_URL + '/match', jsonPost({ body: draftBody() }));
+      const found = resp.ok ? await readJson(resp) : {};
+      if (found.id && found.id !== draftId) {
+        const made = draftId; // loading the file into the form began a draft of its own
+        draftId = found.id;
+        draftRev = found.rev;
+        keepLocal(found.id, { ...draftBody(), rev: found.rev }, found.at);
+        if (made) {
+          try {
+            writeLists(readDraftList().filter((d) => d.id !== made), readRemoved());
+            localStorage.removeItem(draftKey(made));
+          } catch (err) { /* storage blocked: there was no draft to drop */ }
+          noteShelf(made, () => null);
+        }
+        rememberTab();
+        queueShelf();
+        return true;
+      }
+    } catch (err) { /* EWOK away: it stays a draft, and becomes a card when EWOK is back */ }
+    return false;
+  }
+
+  // ── The shelf, as cards: Open ──────────────────────
+
+  let shelfData = null; // { templates, removed } as last read; null while reading or when it failed
+  let versionData = null; // { card, current, versions, shown }: one card's versions; shown null is the present
+
+  const shelfLine = (text, action) => statusLine($('#shelfStatus'), text, action);
+
+  function canvasWords(c) {
+    if (c.canvases > 1) return 'Set of ' + count(c.canvases, 'canvas');
+    const { width, height } = c.canvas || {};
+    if (!width || !height) return 'No canvas size';
+    const option = Array.from($('#canvasPreset').options).find((o) => o.value === width + 'x' + height);
+    return option ? option.textContent.trim().replace(' — ', ' · ') : 'Custom · ' + width + '×' + height;
+  }
+
+  function cardPicture(src) {
+    const box = el('div', 'tpl-card-thumb');
+    const img = el('img');
+    img.alt = '';
+    img.loading = 'lazy'; // each picture not made yet costs a render: only the cards in view
+    img.addEventListener('error', () => {
+      box.classList.add('is-blank');
+      box.replaceChildren(icon('fa-image'), el('span', '', "No picture: this design can't be drawn yet"));
+    });
+    img.src = src;
+    box.append(img);
+    return box;
+  }
+
+  const cardThumb = (c, size = 'thumb') => cardUrl(c.id, '/thumb?size=' + size + '&rev=' + encodeURIComponent(c.rev));
+
+  function shelfCardRow(c) {
+    const name = draftName(c);
+    const current = c.id === draftId;
+    const li = el('li', 'tpl-card');
+    const what = el('div', 'tpl-card-what');
+    what.append(el('strong', 'tpl-card-name', name), el('span', 'tpl-download-when', canvasWords(c)),
+      el('span', 'tpl-download-when', 'Edited ' + when(c.at)));
+    const badge = c.download ? el('span', 'rb-badge rb-badge--info') : null;
+    if (badge) {
+      badge.append(icon('fa-download'), ' v' + c.download.n + ' downloaded' + (c.download.at ? ' ' + day(c.download.at) : ''));
+    }
+    const acts = el('div', 'tpl-row-acts');
+    const versions = rowButton('rb-btn--outline ewok-btn--neutral', 'fa-clock-rotate-left', 'Versions (' + c.versions + ')',
+      'Versions of ' + name, () => showVersions(c));
+    if (current) {
+      li.classList.add('is-current');
+      li.setAttribute('aria-current', 'true');
+      const tag = el('span', 'tpl-recent-now');
+      tag.append(icon('fa-pen'), ' Editing now in this tab');
+      what.append(tag);
+      acts.append(versions);
+    } else {
+      const open = rowButton('rb-btn--outline ewok-btn--neutral', null, 'Open', 'Open ' + name, () => openCard(c));
+      const remove = rowButton('rb-btn--ghost tpl-recent-remove', 'fa-trash', 'Remove', 'Remove ' + name, () => removeCard(c));
+      remove.title = 'Remove';
+      acts.append(open, versions, remove);
+    }
+    li.append(cardPicture(cardThumb(c)), what, ...(badge ? [badge] : []), acts); // the badge has a row of its own on a phone
+    return li;
+  }
+
+  function removedCardRow(r) {
+    const name = draftName(r);
+    const li = el('li', 'tpl-download');
+    const what = el('div', 'tpl-download-what');
+    what.append(el('strong', 'tpl-download-file', name),
+      el('span', 'tpl-download-when', 'Removed ' + when(r.removed) + ' · ' + count(r.layers, 'layer')),
+      el('span', 'tpl-download-when', 'Goes for good ' + day(r.goes)));
+    const acts = el('div', 'tpl-row-acts');
+    acts.append(rowButton('rb-btn--outline ewok-btn--neutral', 'fa-rotate-left', 'Restore', 'Restore ' + name,
+      () => restoreCard(r.key, name)));
+    li.append(what, acts);
+    return li;
+  }
+
+  // focus: the aria-label of the button to land on after a redraw.
+  function drawShelf(focus) {
+    const all = shelfData ? shelfData.templates : [];
+    const removed = shelfData ? shelfData.removed : [];
+    const typed = $('#shelfSearch').value.trim();
+    const q = typed.toLowerCase();
+    const shown = all.filter((c) => !q || (draftName(c) + ' ' + canvasWords(c)).toLowerCase().includes(q));
+    $('#shelfList').replaceChildren(...shown.map(shelfCardRow));
+    $('#shelfEmpty').hidden = !shelfData || all.length > 0;
+    const total = count(all.length, 'template');
+    $('#shelfCount').textContent = !shelfData || !all.length ? ''
+      : !shown.length ? 'No template has “' + typed + '” in its name or canvas. ' + total + ' on the shelf.'
+        : q ? 'Showing ' + shown.length + ' of ' + total + '.'
+          : total + ', the last edited first. EWOK saves each one to this computer as you work.';
+    $('#shelfRemoved').hidden = !removed.length;
+    $('#shelfRemovedCount').textContent = removed.length;
+    $('#shelfRemovedList').replaceChildren(...removed.map(removedCardRow));
+    if (!focus) return;
+    const to = [...$('#shelfDialog').querySelectorAll('button[aria-label]')].find((b) => b.getAttribute('aria-label') === focus);
+    (to || $('#shelfSearch')).focus();
+  }
+
+  // Read the shelf again. False, with the reason on the line, when it could not be.
+  async function loadShelf() {
+    try {
+      const resp = await fetch(SHELF_URL);
+      const body = await readJson(resp);
+      if (!resp.ok || !Array.isArray(body.templates)) throw new Error(body.error);
+      shelfData = { templates: body.templates, removed: Array.isArray(body.removed) ? body.removed : [] };
+      return true;
+    } catch (err) {
+      shelfData = null;
+      drawShelf();
+      shelfLine('The shelf could not be read: EWOK is not answering. Is it still running? '
+        + 'Designs edited here are kept in this browser meanwhile.');
+      return false;
+    }
+  }
+
+  function shelfView(versions) {
+    $('#shelfMain').hidden = versions;
+    $('#shelfVersions').hidden = !versions;
+  }
+
+  // data: the shelf as just read (the page opened on it), else it is read now.
+  async function showShelf(data = null) {
+    const dialog = $('#shelfDialog');
+    shelfView(false);
+    shelfLine('');
+    $('#shelfSearch').value = '';
+    shelfData = data;
+    drawShelf();
+    dialog.returnValue = '';
+    if (!dialog.open) dialog.showModal();
+    if (data) return;
+    await flushShelf(); // so the card of the design on screen is as it is now
+    await syncShelf();
+    if (await loadShelf()) drawShelf();
+  }
+
+  async function openCard(c) {
+    if (theirs) keepMine(); // edits held for Load or Keep mine
+    const kept = currentKept();
+    if (!kept && !untouched() && !replaceConfirm()) return;
+    let doc;
+    try {
+      if (unsaved(c.id) && await pushShelf(c.id) === 'offline') throw new Error('offline');
+      const resp = await fetch(cardUrl(c.id));
+      doc = await readJson(resp);
+      if (!resp.ok) {
+        shelfLine('Not opened: ' + doc.error);
+        if (await loadShelf()) drawShelf();
+        return;
+      }
+    } catch (err) {
+      shelfLine('Not opened: could not reach EWOK. Is it still running?');
+      return;
+    }
+    const draft = doc.body && parseDraft({ ...doc.body, rev: doc.rev });
+    if (!draft) {
+      shelfLine('Not opened: that template could not be read.');
+      return;
+    }
+    const left = kept ? draftName(state.template) : null;
+    $('#shelfDialog').close('opened');
+    leaveDraft();
+    keepLocal(c.id, draft, doc.at); // this browser's draft is the shelf's copy, so a reload comes back to it
+    if (showDraft(c.id, draft)) ioStatus('Opened ' + draftName(draft.template) + '.' + (left ? ' ' + left + ' is on the shelf too.' : ''));
+  }
+
+  async function removeCard(c) {
+    const name = draftName(c);
+    let key;
+    try {
+      const resp = await fetch(cardUrl(c.id), { method: 'DELETE' });
+      const body = await readJson(resp);
+      if (!resp.ok) {
+        shelfLine('Not removed: ' + body.error);
+        return;
+      }
+      key = body.key;
+    } catch (err) {
+      shelfLine('Not removed: could not reach EWOK.');
+      return;
+    }
+    if (!await loadShelf()) return;
+    drawShelf();
+    shelfLine('Removed ' + name + '. It waits 30 days under Recently removed.',
+      { text: 'Undo', label: 'Undo removing ' + name, run: () => restoreCard(key, name) });
+    $('#shelfStatus .tpl-status-action').focus();
+  }
+
+  async function restoreCard(key, name) {
+    try {
+      const resp = await fetch(SHELF_URL + '/removed/' + encodeURIComponent(key) + '/restore', { method: 'POST' });
+      const body = await readJson(resp);
+      if (!resp.ok) {
+        shelfLine(resp.status === 409 ? body.error : 'Not restored: ' + body.error);
+        return;
+      }
+    } catch (err) {
+      shelfLine('Not restored: could not reach EWOK.');
+      return;
+    }
+    if (!await loadShelf()) return;
+    shelfLine('Restored ' + name + '.');
+    drawShelf('Open ' + name);
+  }
+
+  // ── One card's versions ────────────────────────────
+
+  const VERSION_WORDS = {
+    hour: ['fa-clock-rotate-left', 'Kept while editing'],
+    'before-restore': ['fa-rotate-left', 'Kept before a restore'],
+    'set-aside': ['fa-copy', "Set aside for another tab's"],
+  };
+
+  function versionWords(v) {
+    if (!v) return ['fa-pen', 'Now'];
+    if (v.why === 'download') return ['fa-download', v.n ? 'v' + v.n + ' downloaded' : 'Downloaded'];
+    return VERSION_WORDS[v.why] || ['fa-clock-rotate-left', 'Kept'];
+  }
+
+  const versionContents = (v) => [count(v.layers, 'layer'), v.canvases > 1 && count(v.canvases, 'canvas')].filter(Boolean).join(', ');
+
+  async function showVersions(c, said = '') {
+    let body;
+    try {
+      const resp = await fetch(cardUrl(c.id, '/versions'));
+      body = await readJson(resp);
+      if (!resp.ok) {
+        shelfLine('Versions not shown: ' + body.error);
+        return;
+      }
+    } catch (err) {
+      shelfLine('Versions not shown: could not reach EWOK.');
+      return;
+    }
+    versionData = { card: { ...c, rev: body.current.rev }, current: body.current, versions: body.versions || [], shown: null };
+    shelfView(true);
+    $('#versionHeading').textContent = draftName(body.current) + ': versions';
+    $('#versionStatus').textContent = said;
+    drawVersions();
+    $(said ? '#versionHeading' : '#shelfBack').focus();
+  }
+
+  function versionRow(v) {
+    const { card, current, shown } = versionData;
+    const [glyph, words] = versionWords(v);
+    const at = v ? v.at : current.at;
+    const showing = shown === (v ? v.id : null);
+    const li = el('li', 'tpl-download' + (showing ? ' is-shown' : ''));
+    const what = el('div', 'tpl-download-what');
+    const why = el('strong', 'tpl-version-why');
+    why.append(icon(glyph), ' ' + words);
+    what.append(why, el('span', 'tpl-download-when', (v ? '' : 'Edited ') + when(at) + ' · ' + versionContents(v || current)));
+    if (v && v.why === 'download' && (v.file || v.sha256)) {
+      what.append(el('span', 'tpl-download-when tpl-download-file',
+        [v.file, v.sha256 && 'sha256 ' + v.sha256.slice(0, 12)].filter(Boolean).join(' · ')));
+    }
+    const from = v ? words + ' from ' + when(at) : 'the design as it is now';
+    const acts = el('div', 'tpl-row-acts');
+    const show = rowButton('rb-btn--outline ewok-btn--neutral', showing ? 'fa-check' : 'fa-eye', showing ? 'Showing' : 'Preview',
+      (showing ? 'Showing ' : 'Preview ') + from, () => {
+        versionData.shown = v ? v.id : null;
+        drawVersions('Showing ' + from);
+      });
+    show.setAttribute('aria-pressed', String(showing));
+    acts.append(show);
+    if (v) {
+      acts.append(rowButton('rb-btn--outline ewok-btn--neutral', 'fa-rotate-left', 'Restore', 'Restore ' + from,
+        () => restoreVersion(v, from)));
+    }
+    li.append(rowThumb(v ? cardUrl(card.id, '/versions/' + v.id + '/thumb') : cardThumb(card)), what, acts);
+    return li;
+  }
+
+  function drawVersions(focus) {
+    const { card, current, versions, shown } = versionData;
+    const picked = versions.find((v) => v.id === shown) || null;
+    $('#versionList').replaceChildren(versionRow(null), ...versions.map(versionRow));
+    const img = $('#versionImage');
+    const src = picked ? cardUrl(card.id, '/versions/' + picked.id + '/thumb?size=large') : cardThumb(card, 'large');
+    const caption = versionWords(picked)[1] + ' · ' + (picked ? '' : 'Edited ') + when(picked ? picked.at : current.at);
+    img.hidden = false;
+    img.onerror = () => {
+      img.hidden = true;
+      $('#versionCaption').textContent = caption + ". No picture: this design can't be drawn.";
+    };
+    if (img.getAttribute('src') !== src) img.src = src;
+    $('#versionCaption').textContent = caption;
+    if (!focus) return;
+    const to = [...$('#versionList').querySelectorAll('button[aria-label]')].find((b) => b.getAttribute('aria-label') === focus);
+    if (to) to.focus();
+  }
+
+  async function restoreVersion(v, from) {
+    const { card } = versionData;
+    const say = (text) => { $('#versionStatus').textContent = text; };
+    let doc;
+    try {
+      const resp = await fetch(cardUrl(card.id, '/versions/' + v.id + '/restore'), { method: 'POST' });
+      doc = await readJson(resp);
+      if (!resp.ok) {
+        say('Not restored: ' + doc.error);
+        return;
+      }
+    } catch (err) {
+      say('Not restored: could not reach EWOK.');
+      return;
+    }
+    const draft = doc.body && parseDraft({ ...doc.body, rev: doc.rev });
+    const here = card.id === draftId;
+    if (draft && (here || readDraft(card.id))) keepLocal(card.id, draft, doc.at);
+    if (draft && here) {
+      settleTheirs();
+      loadTemplate(draft.template, draft.roleLabels, draft.canvases, draft.active);
+      dirty = false;
+      resetHistory();
+    }
+    await loadShelf();
+    const now = (shelfData ? shelfData.templates : []).find((c) => c.id === card.id) || card;
+    await showVersions(now, 'Restored ' + from + '.' + (doc.kept
+      ? ' The design as it was a moment ago is kept here too, as “Kept before a restore”.' : ''));
+  }
+
+  // The page opens on the shelf in a new tab when this browser holds no design.
+  async function startShelf(fresh) {
+    await syncShelf();
+    if (!fresh) return;
+    try {
+      const resp = await fetch(SHELF_URL);
+      const body = resp.ok ? await readJson(resp) : {};
+      if (Array.isArray(body.templates) && body.templates.length && !draftId && untouched()) {
+        showShelf({ templates: body.templates, removed: Array.isArray(body.removed) ? body.removed : [] });
+      }
+    } catch (err) { /* EWOK away: the new template is on screen */ }
+  }
+
+  function bindShelf() {
+    const dialog = $('#shelfDialog');
+    $('#openShelf').addEventListener('click', () => showShelf());
+    $('#shelfClose').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); }); // the backdrop
+    dialog.addEventListener('close', () => $(dialog.returnValue === 'opened' ? '#tplName' : '#openShelf').focus());
+    $('#shelfSearch').addEventListener('input', () => drawShelf());
+    $('#shelfBack').addEventListener('click', async () => {
+      shelfView(false);
+      const name = versionData ? 'Versions of ' + draftName(versionData.current) : null;
+      if (await loadShelf()) drawShelf(name);
+    });
+    $('#shelfNew').addEventListener('click', () => {
+      dialog.close('opened');
+      $('#newTemplate').click();
+    });
+    // A tab closed inside SHELF_DELAY of its last edit: send it on the way out.
+    // The draft holds it either way, and the next page load sends what is not confirmed.
+    window.addEventListener('pagehide', () => {
+      if (shelfTimer && draftId && shelfOutcome !== 'offline') pushShelf(draftId, true);
+    });
+  }
+
   // ── Preview tabs and layout ─────────────────────────
 
   function bindTabs() {
@@ -5130,6 +5787,7 @@
     bindPreflight();
     bindDownloads();
     bindRecent();
+    bindShelf();
     bindDrafts();
     bindTabs();
     trackBarHeight();
@@ -5142,11 +5800,18 @@
     const draft = startingDraft();
     if (draft) {
       // Assets first, so a background or image asset shows in its select.
-      loadAssets().catch(() => {}).finally(() => restoreDraft(draft));
+      loadAssets().catch(() => {}).finally(() => {
+        restoreDraft(draft);
+        startShelf(false);
+      });
     } else {
+      // A new tab with no design in this browser opens on the shelf; a
+      // reload after New template stays on the new template.
+      const fresh = readStored(sessionStorage, TAB_KEY) === null;
       resetHistory();
       loadAssets();
       renderPreview();
+      startShelf(fresh);
     }
   }
 
