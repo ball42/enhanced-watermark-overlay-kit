@@ -349,10 +349,14 @@ def restore(folder, tid, vid, now):
 def match(folder, body):
     """The id of the card that holds this same design, or None."""
     wanted = design(check_body(body))
-    for card in cards(folder):
-        doc = read(folder, card["id"])
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        return None
+    for tid in names:
+        doc = read(folder, tid)
         if doc and design(doc["body"]) == wanted:
-            return card["id"]
+            return tid
     return None
 
 

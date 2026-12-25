@@ -5229,6 +5229,7 @@
     const box = el('div', 'tpl-card-thumb');
     const img = el('img');
     img.alt = '';
+    img.loading = 'lazy'; // each picture not made yet costs a render: only the cards in view
     img.addEventListener('error', () => {
       box.classList.add('is-blank');
       box.replaceChildren(icon('fa-image'), el('span', '', "No picture: this design can't be drawn yet"));
