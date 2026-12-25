@@ -226,7 +226,10 @@ def shelf_design(name, color="#0B2545"):
 def seed_shelf():
     folder, t0 = config.TEMPLATE_SHELF_FOLDER, 1_700_000_000_000
     shelf.save(folder, "a1", shelf_design("Front office iPads"), "r1", [], t0)
-    shelf.add_version(folder, "a1", shelf_design("Front office iPads"), "download", t0 + 1,
+    crest = shelf_design("Front office iPads")  # its picture is gone, so the row says so
+    crest["template"]["layers"].append({"type": "image", "asset": "school-crest-with-a-long-name",
+                                        "box": {"x": 0.3, "y": 0.1, "w": 0.4, "h": 0.2}})
+    shelf.add_version(folder, "a1", crest, "download", t0 + 1,
                       file="front-office-ipads.brander.json", sha256="ab" * 32)
     shelf.save(folder, "a1", shelf_design("Front office iPads", "#14532D"), "r2", ["r1"], t0 + 2)
     shelf.add_version(folder, "a1", shelf_design("Front office iPads", "#7C2D12"), "set-aside", t0 + 3)

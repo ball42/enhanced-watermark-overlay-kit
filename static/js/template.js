@@ -5199,7 +5199,9 @@
       // While the shelf can't be read, a design here may have a card there too: Remove waits.
       acts.append(open, ...(versions ? [versions] : []), ...(shelfAway ? [] : [remove]));
     }
-    li.append(cardPicture(c.local ? c.thumb : cardThumb(c)), what, ...(badge ? [badge] : []), acts); // the badge has a row of its own on a phone
+    const picture = cardPicture(c.local ? c.thumb : cardThumb(c));
+    if (c.local) picture.classList.add('is-local');
+    li.append(picture, what, ...(badge ? [badge] : []), acts); // the badge has a row of its own on a phone
     return li;
   }
 

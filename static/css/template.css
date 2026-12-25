@@ -2116,6 +2116,14 @@ button.tpl-fleet-fact-link {
   box-shadow: var(--shadow-md);
 }
 
+/* This browser's own small picture of a design, brought up to a card's size. */
+.tpl-card-thumb.is-local img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  box-shadow: none;
+}
+
 .tpl-card-thumb.is-blank {
   gap: var(--space-xs);
   align-content: center;
