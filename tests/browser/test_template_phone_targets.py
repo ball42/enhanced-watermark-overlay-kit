@@ -27,13 +27,13 @@ TINY = """() => {
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   while (walk.nextNode()) {
     const e = walk.currentNode.parentElement;
-    if (!walk.currentNode.textContent.trim() || e.closest('script, style, option, #stage, .tpl-screen, .visually-hidden')) continue;
+    if (!walk.currentNode.textContent.trim() || e.closest('script, style, option, #stageView, .tpl-screen, .visually-hidden')) continue;
     if (!e.checkVisibility({ visibilityProperty: true })) continue;
     const size = parseFloat(getComputedStyle(e).fontSize);
     if (size < 13.99) found.add(`${e.id || e.className || e.tagName} "${walk.currentNode.textContent.trim().slice(0, 24)}" ${size}px`);
   }
   for (const e of document.querySelectorAll('#templateEditor *')) {
-    if (e.closest('#stage, .tpl-screen') || !e.checkVisibility({ visibilityProperty: true })) continue;
+    if (e.closest('#stageView, .tpl-screen') || !e.checkVisibility({ visibilityProperty: true })) continue;
     for (const part of ['::before', '::after']) {
       const s = getComputedStyle(e, part);
       if (/[A-Za-z]/.test(s.content.replace(/^none$|^normal$|url\\(.*\\)/, '')) && parseFloat(s.fontSize) < 13.99) found.add(`${e.className || e.tagName}${part} ${s.content} ${s.fontSize}`);
@@ -49,7 +49,7 @@ BROKEN = """() => {
   while (walk.nextNode()) {
     const node = walk.currentNode;
     const e = node.parentElement;
-    if (e.closest('script, style, option, textarea, #stage, .tpl-screen, .visually-hidden') || !e.checkVisibility({ visibilityProperty: true })) continue;
+    if (e.closest('script, style, option, textarea, #stageView, .tpl-screen, .visually-hidden') || !e.checkVisibility({ visibilityProperty: true })) continue;
     for (const m of node.textContent.matchAll(/(?<![A-Za-z])[A-Za-z]{2,20}(?![A-Za-z])/g)) {
       const range = document.createRange();
       range.setStart(node, m.index);
@@ -62,7 +62,7 @@ BROKEN = """() => {
 }"""
 
 OFF_SIDE = """() => [...document.querySelectorAll('body *')].filter((e) => {
-  if (e.closest('#stage, .tpl-screen, .tpl-strip, .visually-hidden') || !e.checkVisibility({ visibilityProperty: true })) return false;
+  if (e.closest('#stageView, .tpl-screen, .tpl-strip, .visually-hidden') || !e.checkVisibility({ visibilityProperty: true })) return false;
   const r = e.getBoundingClientRect();
   return r.width > 1 && (r.right > innerWidth + 0.5 || r.left < -0.5);
 }).map((e) => `${e.id || e.className || e.tagName} ${Math.round(e.getBoundingClientRect().right)}`)"""
@@ -120,6 +120,15 @@ def a_layer(kind):
         page.evaluate("document.activeElement.blur()")
     state.__name__ = f"a_{kind}_layer"
     return state
+
+
+def zoomed_in(page, tmp_path):
+    page.click('[data-zoom="100"]')
+
+
+def on_device(page, tmp_path):
+    page.click('[data-view="device"]')
+    page.select_option("#mockDevice", "ipad-11")
 
 
 def more_menu(page, tmp_path):
@@ -279,7 +288,7 @@ def shelf_not_saved(page, tmp_path):
 
 
 STATES = [as_first_opened, shelf_empty, shelf_cards, shelf_removed, shelf_versions, shelf_not_saved, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
-          a_layer("panel"), more_menu, preflight, downloads, downloads_cleared, shelf_of_this_browser,
+          a_layer("panel"), zoomed_in, on_device, more_menu, preflight, downloads, downloads_cleared, shelf_of_this_browser,
           deleted_assets, devices_tab, stress_tab,
           warnings_and_saved_sample, a_bad_and_a_clear_colour, roles, a_set, a_device_list]
 

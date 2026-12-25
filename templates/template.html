@@ -461,9 +461,45 @@
                     <button type="button" class="rb-btn rb-btn--outline rb-btn--sm tpl-retry" id="previewRetry" hidden><i class="fas fa-rotate-right" aria-hidden="true"></i> Try again</button>
                     <!-- The one live region for the preview: it speaks only when the outcome changes. -->
                     <p id="previewAnnounce" class="visually-hidden" role="status" aria-atomic="true"></p>
+                    <div class="tpl-viewbar">
+                        <div class="tpl-segment" role="group" aria-label="View">
+                            <button type="button" data-view="design" aria-pressed="true">Design</button>
+                            <button type="button" data-view="device" aria-pressed="false">On device</button>
+                        </div>
+                        <div class="tpl-segment" role="group" aria-label="Zoom" aria-describedby="zoomNote">
+                            <button type="button" data-zoom="fit" aria-pressed="true">Fit</button>
+                            <button type="button" data-zoom="50" aria-pressed="false">50%</button>
+                            <button type="button" data-zoom="100" aria-pressed="false">100%</button>
+                        </div>
+                        <p class="tpl-zoom-note" id="zoomNote"></p>
+                    </div>
+                    <div class="tpl-row tpl-mock-picks" id="mockPicks" hidden>
+                        <div class="control-group">
+                            <label class="visually-hidden" for="mockDevice">Device</label>
+                            <select id="mockDevice">
+                                {% for p in device_profiles %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="control-group">
+                            <label class="visually-hidden" for="mockTurn">Orientation</label>
+                            <select id="mockTurn">
+                                <option value="portrait">Portrait</option>
+                                <option value="landscape">Landscape</option>
+                            </select>
+                        </div>
+                        <div class="control-group">
+                            <label class="visually-hidden" for="mockScreen">Screen</label>
+                            <select id="mockScreen">
+                                <option value="lock">Lock screen</option>
+                                <option value="home">Home screen</option>
+                            </select>
+                        </div>
+                    </div>
                     <div class="tpl-preview-frame" id="frames">
                         <figure class="tpl-frame is-active" id="stageFrame">
                         <figcaption class="tpl-frame-cap" id="stageCaption" hidden></figcaption>
+                        <!-- What scrolls when zoomed in. The stage and its boxes, or the device drawing, sit inside it. -->
+                        <div class="tpl-view" id="stageView">
                         <div class="tpl-stage" id="stage">
                             <img id="previewImage" alt="Rendered wallpaper preview" hidden>
                             <div class="tpl-safe" id="safeAreas" aria-hidden="true"></div>
@@ -472,8 +508,11 @@
                                 <div class="tpl-guide tpl-guide-h" hidden><span>center</span></div>
                             </div>
                         </div>
+                        <div class="tpl-mock" id="mock" role="img" aria-label="On device" hidden></div>
+                        </div>
                         </figure>
                     </div>
+                    <p class="tpl-hint tpl-view-hint" id="viewHint" hidden></p>
                     <div class="tpl-set-foot" id="setFoot" hidden>
                         <p class="tpl-set-summary" id="setSummary"></p>
                         <button type="button" class="rb-btn rb-btn--outline ewok-btn--neutral" id="downloadSet"><i class="fas fa-file-archive" aria-hidden="true"></i> <span id="downloadSetText">Download set</span></button>

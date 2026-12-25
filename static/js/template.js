@@ -714,6 +714,7 @@
         drawStrip();
         drawSafeAreas();
         drawDeviceGrid();
+        layoutView(); // another canvas has another size
       };
       showWarnings(render.device_warnings, $('#deviceWarnings'),
         pickedDevices().length ? 'Fits every selected device.' : 'No devices selected.');
@@ -1061,9 +1062,10 @@
   // arrow keys move it straight away.
   function focusLayer(i) {
     if (!state.template.layers[i]) return;
+    if (view.mode !== 'design') setView('design'); // the boxes are on the design
     select(i);
     const frame = $(`#overlay .tpl-boxframe[data-index="${i}"]`);
-    $('#stage').scrollIntoView({ block: 'nearest' });
+    $('#stageView').scrollIntoView({ block: 'nearest' });
     if (frame) frame.focus({ preventScroll: true });
   }
 
@@ -1669,6 +1671,7 @@
     $('#propsHome').append($('#propsSection'));
     drawLayers();
     drawProperties();
+    revealBox(i);
   }
 
   function move(i, delta) {
@@ -2019,21 +2022,25 @@
 
   function startDrag(event) {
     if (event.button !== 0) return;
+    // Zoomed in, a box can fill a phone's view, so a finger pans there (the
+    // browser scrolls) and a tap still selects.
+    if (view.zoom !== 'fit' && event.pointerType !== 'mouse') return;
     const frame = event.currentTarget;
     const i = Number(frame.dataset.index);
     if (i !== state.selected) select(i);
     const stage = $('#stage').getBoundingClientRect();
     const start = { ...boxAt(i) };
     const resizing = event.target.classList.contains('tpl-resize');
-    const sx = event.clientX;
-    const sy = event.clientY;
+    const sx = event.clientX - stage.left;
+    const sy = event.clientY - stage.top;
     frame.setPointerCapture(event.pointerId);
     event.preventDefault(); // no text selection while dragging
     frame.focus({ preventScroll: true });
 
     function move(e) {
-      const dx = (e.clientX - sx) / stage.width;
-      const dy = (e.clientY - sy) / stage.height;
+      const now = $('#stage').getBoundingClientRect(); // the wheel can scroll it under the pointer
+      const dx = (e.clientX - now.left - sx) / stage.width;
+      const dy = (e.clientY - now.top - sy) / stage.height;
       let box = resizing
         ? clampBox({ ...start, w: start.w + dx, h: start.h + dy })
         : clampBox({ ...start, x: start.x + dx, y: start.y + dy });
@@ -2596,6 +2603,7 @@
   }
 
   function drawSafeAreas() {
+    drawMock(); // the same device, orientation and screen
     const layer = $('#safeAreas');
     layer.replaceChildren();
     state.safeLines = { x: [], y: [] };
@@ -2651,6 +2659,7 @@
   function bindDevices() {
     $('#guideDevice').addEventListener('change', (e) => {
       state.guide.device = e.target.value;
+      if (state.guide.device) view.device = null; // On device follows this pick
       drawSafeAreas();
     });
     $('#guideOrientation').addEventListener('change', (e) => {
@@ -2667,6 +2676,365 @@
       schedulePreview();
     }));
     $('#guideOrientation').disabled = true;
+  }
+
+  // ── How the preview is shown: zoom, and On device ──
+  // Only the way it looks on this page: none of it is in the template, a
+  // draft, a render or a download. The design (the stage with its boxes) or
+  // the device drawing sits in #stageView, which scrolls when zoomed in. At
+  // 100% one pixel of the render is one CSS pixel, as in a browser showing
+  // the PNG; the boxes are placed in percent, so they follow every size.
+
+  const view = { mode: 'design', zoom: 'fit', device: null }; // device: picked On device; null follows the guide
+  const ZOOMS = ['fit', '50', '100'];
+
+  const zoomScale = () => (view.zoom === 'fit' ? 0 : Number(view.zoom) / 100);
+  const wallpaper = () => (view.mode === 'device' ? $('.tpl-mock-wall') : $('#stage'));
+
+  // The point of the wallpaper in the middle of the view, as fractions.
+  function viewMiddle() {
+    const v = $('#stageView').getBoundingClientRect();
+    const w = wallpaper().getBoundingClientRect();
+    return [(v.left + v.width / 2 - w.left) / w.width, (v.top + v.height / 2 - w.top) / w.height];
+  }
+
+  function centerView([x, y]) {
+    const box = $('#stageView');
+    const [nowX, nowY] = viewMiddle();
+    const w = wallpaper().getBoundingClientRect();
+    box.scrollLeft += (x - nowX) * w.width;
+    box.scrollTop += (y - nowY) * w.height;
+  }
+
+  function selectedMiddle() {
+    if (!current()) return [0.5, 0.5];
+    const b = boxAt(state.selected);
+    return [b.x + b.w / 2, b.y + b.h / 2];
+  }
+
+  function layoutView() {
+    const scale = zoomScale();
+    const device = view.mode === 'device';
+    const box = $('#stageView');
+    const img = $('#previewImage');
+    $('#frames').classList.toggle('is-solo', device || scale > 0);
+    box.classList.toggle('is-zoomed', scale > 0);
+    box.classList.toggle('is-device', device);
+    $('#stage').hidden = device;
+    $('#mock').hidden = !device;
+    $('#mockPicks').hidden = !device;
+    const sized = scale > 0 && img.naturalWidth > 0;
+    img.style.width = sized ? `${img.naturalWidth * scale}px` : '';
+    img.style.height = sized ? `${img.naturalHeight * scale}px` : '';
+    if (device) $('#mock').style.width = scale ? `${mockBody().width * scale}px` : '';
+    if (scale) {
+      // A stop for the keyboard, whose arrows scroll it.
+      box.tabIndex = 0;
+      box.setAttribute('role', 'group');
+      box.setAttribute('aria-label', `Preview at ${view.zoom}%. Arrow keys pan.`);
+    } else {
+      ['tabindex', 'role', 'aria-label'].forEach((name) => box.removeAttribute(name));
+    }
+    $$('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === view.mode)));
+    $$('[data-zoom]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.zoom === view.zoom)));
+    measureRoom(); // the pickers push the picture down
+    drawZoomNote();
+  }
+
+  function drawZoomNote() {
+    const device = view.mode === 'device';
+    const img = $('#previewImage');
+    const touch = window.matchMedia('(pointer: coarse)').matches;
+    const whose = device ? 'the device’s pixels' : 'the real pixels';
+    let text = '';
+    const more = [];
+    if (view.zoom !== 'fit') {
+      const size = view.zoom === '50' ? `Half of ${whose}.` : device ? 'The device’s real pixels.' : 'The real pixels.';
+      text = `${size} ${touch ? 'Swipe' : 'Drag or scroll'} to pan.`;
+      if (!touch) more.push('Click the preview, then the arrow keys pan it; + and − zoom, 0 fits.');
+      else if (!device) more.push('Go back to Fit to drag a box.');
+      if (/^data:image\/jpeg/.test(img.getAttribute('src') || '')) more.push('Over a photo this preview is a JPEG; Download preview PNG is exact.');
+    } else if (img.naturalWidth) {
+      const part = device ? $('.tpl-mock-screen').clientWidth / mockBody().screen[0] : img.clientWidth / img.naturalWidth;
+      if (part) text = `${Math.round(part * 100)}% of ${whose}`;
+    }
+    if (device) more.push('The frame, clock and icons are EWOK’s drawing. They are never in a download.');
+    $('#viewHint').textContent = more.join(' ');
+    $('#viewHint').hidden = !more.length;
+    if ($('#zoomNote').textContent !== text) $('#zoomNote').textContent = text;
+  }
+
+  // Zooming in from Fit starts at the selected layer; after that the middle stays.
+  function setZoom(zoom) {
+    if (zoom === view.zoom) return;
+    const at = view.zoom === 'fit' ? selectedMiddle() : viewMiddle();
+    const onView = document.activeElement === $('#stageView');
+    view.zoom = zoom;
+    layoutView();
+    if (zoom === 'fit') {
+      if (onView) $('[data-zoom="fit"]').focus({ preventScroll: true });
+    } else {
+      centerView(at);
+    }
+  }
+
+  function setView(mode) {
+    if (mode === view.mode) return;
+    view.mode = mode;
+    drawMock();
+    layoutView();
+    if (view.zoom !== 'fit') centerView(selectedMiddle());
+  }
+
+  // A layer picked in the list comes into a zoomed view it is outside of.
+  function revealBox(i) {
+    const frame = $(`#overlay .tpl-boxframe[data-index="${i}"]`);
+    if (view.zoom === 'fit' || view.mode !== 'design' || !frame) return;
+    const v = $('#stageView').getBoundingClientRect();
+    const r = frame.getBoundingClientRect();
+    if (r.right <= v.left || r.left >= v.right || r.bottom <= v.top || r.top >= v.bottom) centerView(selectedMiddle());
+  }
+
+  // Hold and drag the wallpaper itself. A finger scrolls by the browser.
+  function startPan(event) {
+    const box = $('#stageView');
+    if (view.zoom === 'fit' || event.button !== 0 || event.pointerType !== 'mouse') return;
+    if (event.target === box || event.target.closest('.tpl-boxframe')) return; // a scrollbar, or a layer's box
+    const from = { x: event.clientX + box.scrollLeft, y: event.clientY + box.scrollTop };
+    box.setPointerCapture(event.pointerId);
+    box.classList.add('is-panning');
+    const pan = (e) => {
+      box.scrollLeft = from.x - e.clientX;
+      box.scrollTop = from.y - e.clientY;
+    };
+    const end = () => {
+      box.classList.remove('is-panning');
+      box.removeEventListener('pointermove', pan);
+      ['pointerup', 'pointercancel'].forEach((type) => box.removeEventListener(type, end));
+    };
+    box.addEventListener('pointermove', pan);
+    ['pointerup', 'pointercancel'].forEach((type) => box.addEventListener(type, end));
+  }
+
+  function zoomKey(event) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return; // the browser's own zoom
+    const step = { '+': 1, '=': 1, '-': -1 }[event.key];
+    if (!step && event.key !== '0') return;
+    event.preventDefault();
+    const at = ZOOMS.indexOf(view.zoom) + (step || -ZOOMS.length);
+    setZoom(ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, at))]);
+  }
+
+  function bindView() {
+    const box = $('#stageView');
+    $$('[data-zoom]').forEach((b) => {
+      b.addEventListener('click', () => setZoom(b.dataset.zoom));
+      b.addEventListener('keydown', zoomKey);
+    });
+    $$('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
+    box.addEventListener('keydown', zoomKey);
+    box.addEventListener('pointerdown', startPan);
+    box.addEventListener('dragstart', (e) => e.preventDefault()); // the picture is panned, not dragged out
+    $('#mockDevice').addEventListener('change', (e) => {
+      view.device = e.target.value;
+      drawMock();
+      layoutView();
+    });
+    $('#mockTurn').addEventListener('change', (e) => {
+      state.guide.orientation = e.target.value;
+      $('#guideOrientation').value = e.target.value;
+      drawSafeAreas();
+      layoutView();
+    });
+    $('#mockScreen').addEventListener('change', (e) => {
+      $('#guideScreen').value = e.target.value;
+      $('#guideScreen').dispatchEvent(new Event('change')); // the one Screen picker, shown twice
+    });
+    if (window.ResizeObserver) {
+      const sizes = new ResizeObserver(drawZoomNote);
+      sizes.observe($('#previewImage'));
+      sizes.observe($('#mock'));
+    }
+    setInterval(tickMock, 1000);
+    layoutView();
+  }
+
+  // The device drawing: a frame, the wallpaper cropped as iOS crops it, and a
+  // lock or home screen of EWOK's own shapes (no Apple artwork) laid out
+  // inside the profile's zones. Sizes are in units of the screen (template.css).
+
+  const SVG = 'http://www.w3.org/2000/svg';
+  const SHAPES = {
+    torch: 'M8 2h8v3l-2 4v11a2 2 0 0 1-4 0V9L8 5z',
+    camera: 'M4 7h4l1.5-2h5L16 7h4a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 4 7zm8 2.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z',
+    signal: 'M2 15h4v4H2zM8 12h4v7H8zM14 9h4v10h-4zM20 5h4v14h-4z',
+    battery: 'M1 7h19v10H1zM21.5 10H23v4h-1.5z',
+  };
+
+  function shape(name) {
+    const svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    const path = document.createElementNS(SVG, 'path');
+    path.setAttribute('d', SHAPES[name]);
+    path.setAttribute('fill-rule', 'evenodd');
+    svg.append(path);
+    return svg;
+  }
+
+  function mockPick() {
+    const p = profile(view.device || state.guide.device || pickedDevices()[0]) || DEVICES[0];
+    const turn = p.rotates ? state.guide.orientation : 'portrait';
+    const [w, h] = screenSize(p, turn);
+    // A phone this short has a home button under its screen.
+    const kind = p.family === 'ipad' ? 'tablet' : h / w < 2 ? 'button' : 'phone';
+    return { p, turn, w, h, kind, screen: state.guide.screen };
+  }
+
+  // The frame around the screen, in the screen's own pixels.
+  function mockBody() {
+    const { w, h, kind } = mockPick();
+    const side = Math.min(w, h) * { phone: 0.04, tablet: 0.045, button: 0.055 }[kind];
+    const end = kind === 'button' ? w * 0.24 : side;
+    return { width: w + 2 * side, height: h + 2 * end, side, end, screen: [w, h] };
+  }
+
+  const mockParts = {
+    status: () => {
+      const bar = el('div', 'tpl-mock-status');
+      const right = el('span', 'tpl-mock-signs');
+      right.append(shape('signal'), shape('battery'));
+      bar.append(el('span', 'tpl-mock-now'), right);
+      return bar;
+    },
+    icons: (n) => Array.from({ length: n }, () => el('span', 'tpl-mock-icon')),
+    button: (name) => {
+      const b = el('span', 'tpl-mock-button');
+      b.append(shape(name));
+      return b;
+    },
+  };
+
+  const MOCK_ZONES = {
+    Clock: () => [mockParts.status(), el('span', 'tpl-mock-date'), el('span', 'tpl-mock-time')],
+    'Status bar': () => [mockParts.status()],
+    Controls: (kind) => (kind === 'button' ? [el('span', 'tpl-mock-hint', 'Press home to open')]
+      : [mockParts.button('torch'), el('span', 'tpl-mock-line'), mockParts.button('camera')]),
+    Dock: (kind) => {
+      const dock = el('div', 'tpl-mock-dock');
+      dock.append(...mockParts.icons(kind === 'tablet' ? 7 : 4));
+      return [dock];
+    },
+  };
+
+  function mockArea(cls, [x0, y0, x1, y1]) {
+    const area = el('div', cls);
+    Object.assign(area.style, {
+      left: `${x0 * 100}%`, top: `${y0 * 100}%`, width: `${(x1 - x0) * 100}%`, height: `${(y1 - y0) * 100}%`,
+    });
+    return area;
+  }
+
+  function buildMock({ p, turn, kind, screen }) {
+    const { width, height, side, end } = mockBody();
+    const glass = mockArea('tpl-mock-screen', [side / width, end / height, 1 - side / width, 1 - end / height]);
+    const wall = el('img', 'tpl-mock-wall');
+    wall.alt = '';
+    glass.append(wall);
+    const zones = p.zones[turn][screen];
+    zones.forEach((z) => {
+      const area = mockArea('tpl-mock-zone', z.box);
+      area.dataset.zone = z.label;
+      area.append(...(MOCK_ZONES[z.label] ? MOCK_ZONES[z.label](kind) : []));
+      glass.append(area);
+    });
+    if (screen === 'home') {
+      // A full page of icons, between the status bar and the dock.
+      const [cols, rows] = kind !== 'tablet' ? [4, 6] : turn === 'portrait' ? [5, 6] : [6, 5];
+      const top = Math.max(...zones.filter((z) => z.box[1] === 0).map((z) => z.box[3]));
+      const bottom = Math.min(...zones.filter((z) => z.box[1] > 0).map((z) => z.box[1]));
+      const grid = mockArea('tpl-mock-grid', [0, top, 1, bottom]);
+      grid.style.gridTemplateColumns = `repeat(${cols}, auto)`;
+      grid.append(...mockParts.icons(cols * rows));
+      glass.append(grid);
+    }
+    const body = el('div', 'tpl-mock-body');
+    if (kind === 'phone') glass.append(el('span', 'tpl-mock-eye'));
+    body.append(glass);
+    if (kind === 'button') body.append(el('span', 'tpl-mock-home'));
+    const mock = $('#mock');
+    mock.dataset.kind = kind;
+    mock.style.setProperty('--mock-ratio', String(width / height));
+    mock.replaceChildren(body);
+  }
+
+  let mockShown = ''; // the device, orientation and screen drawn now
+
+  function drawMock() {
+    if (view.mode !== 'device') return;
+    const pick = mockPick();
+    const { p, turn, screen } = pick;
+    $('#mockDevice').value = p.id;
+    $('#mockTurn').value = turn;
+    $('#mockTurn').disabled = !p.rotates;
+    $('#mockScreen').value = screen;
+    const key = [p.id, turn, screen].join();
+    if (key !== mockShown) {
+      buildMock(pick);
+      mockShown = key;
+      layoutView();
+    }
+    const img = $('#previewImage');
+    const src = img.getAttribute('src');
+    const wall = $('.tpl-mock-wall');
+    if (img.naturalWidth) {
+      // What iOS does: fill the screen, center, crop the rest.
+      const [x0, y0, x1, y1] = visibleRegion(img.naturalWidth, img.naturalHeight, pick.w, pick.h);
+      Object.assign(wall.style, {
+        width: `${100 / (x1 - x0)}%`, height: `${100 / (y1 - y0)}%`,
+        left: `${(-100 * x0) / (x1 - x0)}%`, top: `${(-100 * y0) / (y1 - y0)}%`,
+      });
+    }
+    if (src && wall.getAttribute('src') !== src) {
+      wall.src = src;
+      wall.decode().then(inkMock, () => {}); // replaced by a newer render: that one inks it
+    }
+    $('#mock').setAttribute('aria-label', `${p.name}${p.rotates ? ` (${turn})` : ''}, ${screen} screen. ${img.alt}`);
+    tickMock();
+  }
+
+  // Dark words where the wallpaper behind a zone is light, as iOS does.
+  function inkMock() {
+    const wall = $('.tpl-mock-wall');
+    if (!wall || !wall.naturalWidth) return;
+    const { p, turn, w, h, screen } = mockPick();
+    const [vx0, vy0, vx1, vy1] = visibleRegion(wall.naturalWidth, wall.naturalHeight, w, h);
+    const dot = document.createElement('canvas');
+    dot.width = 8;
+    dot.height = 8;
+    const ctx = dot.getContext('2d', { willReadFrequently: true });
+    p.zones[turn][screen].forEach((z) => {
+      const [x0, y0, x1, y1] = z.box;
+      const area = $(`.tpl-mock-zone[data-zone="${z.label}"]`);
+      if (!area) return;
+      ctx.drawImage(wall, (vx0 + x0 * (vx1 - vx0)) * wall.naturalWidth, (vy0 + y0 * (vy1 - vy0)) * wall.naturalHeight,
+        (x1 - x0) * (vx1 - vx0) * wall.naturalWidth, (y1 - y0) * (vy1 - vy0) * wall.naturalHeight, 0, 0, 8, 8);
+      const px = ctx.getImageData(0, 0, 8, 8).data;
+      let light = 0;
+      for (let n = 0; n < px.length; n += 4) light += 0.2126 * px[n] + 0.7152 * px[n + 1] + 0.0722 * px[n + 2];
+      area.classList.toggle('is-light', light / 64 > 170);
+    });
+  }
+
+  function tickMock() {
+    if (view.mode !== 'device') return;
+    const now = new Date();
+    const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).formatToParts(now)
+      .filter((part) => part.type !== 'dayPeriod').map((part) => part.value).join('').trim();
+    const date = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+    const say = (sel, text) => $$(sel).forEach((e) => { if (e.textContent !== text) e.textContent = text; });
+    say('.tpl-mock-time', time);
+    say('[data-zone="Status bar"] .tpl-mock-now', time);
+    say('.tpl-mock-date', date);
   }
 
   // ── Role variants ──────────────────────────────────
@@ -4430,7 +4798,7 @@
 
   function showWarningsTab() {
     $('#tabWarnings').click();
-    $('#stage').scrollIntoView({ block: 'nearest' });
+    $('#stageView').scrollIntoView({ block: 'nearest' });
     const first = $('#warningList button') || $('#setWarningList button');
     if (first) first.focus({ preventScroll: true });
     closePreflight();
@@ -5710,8 +6078,9 @@
   // the stage down, so the CSS size (which assumes the stuck position) would
   // run past the window. Cap the image by the room actually left under the
   // stage's top; once stuck, the cap is larger than the CSS size and does nothing.
+  let measureRoom = () => {};
   function trackStageRoom() {
-    const stage = $('#stage');
+    const stage = $('#stageView');
     const frame = $('.tpl-preview-frame');
     let queued = false;
     const set = () => {
@@ -5723,6 +6092,7 @@
     const queue = () => {
       if (!queued) { queued = true; requestAnimationFrame(set); }
     };
+    measureRoom = set;
     set();
     window.addEventListener('scroll', queue, { passive: true });
     window.addEventListener('resize', queue);
@@ -5751,7 +6121,7 @@
   }
 
   function stageInView() {
-    const r = $('#stage').getBoundingClientRect();
+    const r = $('#stageView').getBoundingClientRect();
     const { top, height } = seenArea();
     return Math.min(r.bottom, top + height) - Math.max(r.top, top) > r.height / 2;
   }
@@ -5860,7 +6230,7 @@
       placeStrip();
       const bar = $('.tpl-actionbar');
       const under = getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0;
-      window.scrollBy(0, $('#stage').getBoundingClientRect().top - under - 8);
+      window.scrollBy(0, $('#stageView').getBoundingClientRect().top - under - 8);
     });
   }
 
@@ -5876,6 +6246,7 @@
     bindSavedSamples();
     bindExport();
     bindDevices();
+    bindView();
     bindRoles();
     bindEaNames();
     bindPersonFields();
