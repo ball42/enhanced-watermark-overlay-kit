@@ -15,7 +15,7 @@ def test_export_actions_stay_visible_while_the_controls_scroll(page, size):
     page.wait_for_selector("#previewImage:not([hidden])")
     page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
     page.wait_for_timeout(100)
-    for sel in ("#tplName", "#downloadPackage", ".tpl-file-btn:has(#openTemplate)", "#moreActions > summary"):
+    for sel in ("#tplName", "#downloadPackage", "#openShelf", "#moreActions > summary"):
         assert page.evaluate(IN_VIEW, sel), f"{sel} scrolled out of view at {size}"
 
 

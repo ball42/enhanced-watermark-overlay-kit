@@ -40,12 +40,12 @@
                 <div class="control-group tpl-actionbar-name">
                     <label for="tplName">Template</label>
                     <input type="text" id="tplName" value="Untitled template">
+                    <!-- Rewritten at every edit, so it is not a live region: #shelfAnnounce speaks when the outcome changes. -->
+                    <p id="shelfState" class="tpl-shelf-state"></p>
+                    <p id="shelfAnnounce" class="visually-hidden" role="status" aria-atomic="true"></p>
                 </div>
                 <div class="tpl-actionbar-actions">
-                    <label class="rb-btn rb-btn--outline ewok-btn--neutral tpl-file-btn">
-                        <i class="fas fa-folder-open" aria-hidden="true"></i> Open
-                        <input type="file" id="openTemplate" aria-label="Open template (.json or .zip)" accept=".json,.zip,.brander.json,application/json,application/zip">
-                    </label>
+                    <button type="button" class="rb-btn rb-btn--outline ewok-btn--neutral" id="openShelf" aria-haspopup="dialog"><i class="fas fa-folder-open" aria-hidden="true"></i> Open</button>
                     <details class="tpl-more" id="moreActions">
                         <summary class="rb-btn rb-btn--outline ewok-btn--neutral"><i class="fas fa-ellipsis" aria-hidden="true"></i> More</summary>
                         <div class="tpl-more-menu">
@@ -73,7 +73,7 @@
                     <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
                     <div class="rb-alert__content">
                         <p class="rb-alert__title">Changed in another tab</p>
-                        <p class="tpl-conflict-text">Another tab changed this design. This tab's edits wait until you pick: Load shows the other tab's version, Keep mine keeps yours as a separate draft.</p>
+                        <p class="tpl-conflict-text" id="draftConflictText">Another tab changed this design. This tab's edits wait until you pick: Load shows the other tab's version, Keep mine keeps yours as a separate draft.</p>
                         <div class="tpl-conflict-actions">
                             <button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="draftLoad">Load</button>
                             <button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="draftKeep">Keep mine</button>
@@ -551,7 +551,7 @@
                     <h2 id="recentHeading"><i class="fas fa-clock-rotate-left" aria-hidden="true"></i> Recent templates</h2>
                     <button type="button" class="rb-btn rb-btn--ghost rb-btn--sm" id="recentClose"><i class="fas fa-xmark" aria-hidden="true"></i> Close</button>
                 </div>
-                <p class="tpl-hint">The last 10 designs edited in this browser, newest first. Each one is kept after every edit, so New template or Open never writes over it.</p>
+                <p class="tpl-hint">The last 10 designs edited in this browser, newest first. Each one is kept after every edit, so New template or Open never writes over it. Open, in the top bar, shows every template saved on this computer.</p>
                 <p id="recentStatus" class="tpl-status" role="status"></p>
                 <ol id="recentList" class="tpl-downloads-list"></ol>
                 <details id="recentRemoved" class="tpl-removed" hidden>
@@ -559,6 +559,53 @@
                     <p class="tpl-hint">Each design waits here for 30 days, then goes for good.</p>
                     <ol id="recentRemovedList" class="tpl-downloads-list"></ol>
                 </details>
+            </dialog>
+            <dialog class="tpl-downloads tpl-shelf" id="shelfDialog" aria-labelledby="shelfHeading">
+                <div class="tpl-downloads-head">
+                    <h2 id="shelfHeading"><i class="fas fa-bookmark" aria-hidden="true"></i> Your templates</h2>
+                    <button type="button" class="rb-btn rb-btn--ghost rb-btn--sm" id="shelfClose"><i class="fas fa-xmark" aria-hidden="true"></i> Close</button>
+                </div>
+                <div id="shelfMain">
+                    <div class="tpl-shelf-bar">
+                        <div class="control-group tpl-shelf-search">
+                            <label for="shelfSearch">Search by name</label>
+                            <input type="search" id="shelfSearch" autocomplete="off">
+                        </div>
+                        <button type="button" class="rb-btn" id="shelfNew"><i class="fas fa-plus" aria-hidden="true"></i> New template</button>
+                        <label class="rb-btn rb-btn--outline ewok-btn--neutral tpl-file-btn">
+                            <i class="fas fa-file-import" aria-hidden="true"></i> Open a file
+                            <input type="file" id="openTemplate" aria-label="Open a template file (.json or .zip)" accept=".json,.zip,.brander.json,application/json,application/zip">
+                        </label>
+                    </div>
+                    <p id="shelfStatus" class="tpl-status" role="status"></p>
+                    <p id="shelfCount" class="tpl-hint"></p>
+                    <ul id="shelfList" class="tpl-shelf-grid" aria-labelledby="shelfHeading"></ul>
+                    <div id="shelfEmpty" class="tpl-shelf-empty" hidden>
+                        <i class="fas fa-bookmark" aria-hidden="true"></i>
+                        <p><strong>No templates on the shelf yet.</strong></p>
+                        <p>Start a new template or open a .brander.json or .zip file. EWOK saves every design to this computer as you work, and keeps its older versions.</p>
+                    </div>
+                    <details id="shelfRemoved" class="tpl-removed" hidden>
+                        <summary>Recently removed (<span id="shelfRemovedCount">0</span>)</summary>
+                        <p class="tpl-hint">Each template waits here for 30 days with its versions, then goes for good.</p>
+                        <ol id="shelfRemovedList" class="tpl-downloads-list"></ol>
+                    </details>
+                </div>
+                <div id="shelfVersions" hidden>
+                    <div class="tpl-versions-head">
+                        <button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="shelfBack"><i class="fas fa-images" aria-hidden="true"></i> All templates</button>
+                        <h3 id="versionHeading" tabindex="-1"></h3>
+                    </div>
+                    <p class="tpl-hint">EWOK keeps a version at each download and for each hour of editing, 40 at most. Restore keeps the design as it is now as a version too.</p>
+                    <p id="versionStatus" class="tpl-status" role="status"></p>
+                    <div class="tpl-versions">
+                        <figure class="tpl-version-view">
+                            <img id="versionImage" alt="This version's wallpaper, drawn for the sample iPhone">
+                            <figcaption id="versionCaption"></figcaption>
+                        </figure>
+                        <ol id="versionList" class="tpl-downloads-list tpl-version-list" aria-labelledby="versionHeading"></ol>
+                    </div>
+                </div>
             </dialog>
             <dialog class="tpl-downloads" id="downloadsDialog" aria-labelledby="downloadsHeading">
                 <div class="tpl-downloads-head">

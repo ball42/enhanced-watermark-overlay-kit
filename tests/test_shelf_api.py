@@ -164,7 +164,8 @@ def test_bring_back_onto_a_newer_card_is_409(client):
 
 def test_match_names_the_card_with_the_same_design(client):
     put(client)
-    assert client.post(f"{URL}/match", json={"body": body()}).get_json() == {"id": "a1-x"}
+    found = client.post(f"{URL}/match", json={"body": body()}).get_json()
+    assert found["id"] == "a1-x" and found["rev"] == "r1" and found["at"]
     assert client.post(f"{URL}/match", json={"body": body("Other")}).get_json() == {"id": None}
     assert client.post(f"{URL}/match", json={"body": 3}).status_code == 400
 
