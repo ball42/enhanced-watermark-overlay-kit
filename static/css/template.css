@@ -193,6 +193,7 @@
 }
 
 .tpl-preview-frame {
+  --tpl-fit-h: min(var(--tpl-stage-room, 100vh), max(240px, calc(100vh - var(--tpl-bar-h, 64px) - 290px))); /* the most a picture may take */
   display: flex;
   justify-content: center;
   background: repeating-conic-gradient(var(--ewok-checker-a) 0% 25%, var(--ewok-checker-b) 0% 50%) 50% / 16px 16px;
@@ -202,7 +203,7 @@
 
 .tpl-preview-frame img {
   max-width: 100%;
-  max-height: min(var(--tpl-stage-room, 100vh), max(240px, calc(100vh - var(--tpl-bar-h, 64px) - 290px)));
+  max-height: var(--tpl-fit-h);
   box-shadow: var(--shadow-lg);
 }
 
@@ -262,8 +263,8 @@
     overflow: visible;
   }
 
-  .tpl-preview-frame img {
-    max-height: 70vh;
+  .tpl-preview-frame {
+    --tpl-fit-h: 70vh;
   }
 
   /* Checkbox and radio rows are 44 px tap targets on a phone: the label
@@ -2487,6 +2488,497 @@ button.tpl-fleet-fact-link {
 
 .tpl-variant-list > li > .color-field {
   margin-top: var(--space-xs);
+}
+
+/* ── How the preview is shown: view and zoom ── */
+
+.tpl-viewbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-md);
+  margin-bottom: var(--space-sm);
+}
+
+.tpl-segment {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.tpl-segment button {
+  min-height: 32px;
+  padding: 0 var(--space-sm);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.tpl-segment button:hover {
+  background: var(--color-surface);
+}
+
+/* The one in use: a check mark and weight, not colour alone. */
+.tpl-segment button[aria-pressed="true"] {
+  background: var(--color-text);
+  color: var(--color-surface);
+  font-weight: 600;
+}
+
+.tpl-segment button[aria-pressed="true"]::before {
+  content: "\2713\00a0";
+  content: "\2713\00a0" / ""; /* aria-pressed says it already */
+}
+
+.tpl-zoom-note {
+  flex: 1 1 8rem;
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.3;
+  color: var(--color-text-muted);
+}
+
+.tpl-view {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* One picture alone: the other canvases of a set step aside. */
+.tpl-preview-frame.is-solo .tpl-frame:not(.is-active) {
+  display: none;
+}
+
+.tpl-preview-frame.is-solo .tpl-frame.is-active {
+  flex: 1 1 0;
+}
+
+.is-solo .tpl-view {
+  width: 100%;
+}
+
+.tpl-view.is-zoomed {
+  max-height: var(--tpl-fit-h);
+  overflow: auto;
+  overscroll-behavior-x: contain; /* a sideways swipe pans, it never goes back a page */
+  cursor: grab;
+}
+
+.tpl-view.is-panning {
+  cursor: grabbing;
+  user-select: none;
+}
+
+#templateEditor .tpl-view:focus-visible {
+  outline: 3px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.tpl-view.is-zoomed .tpl-stage {
+  display: block;
+  width: max-content;
+  max-width: none;
+  margin: 0 auto;
+}
+
+.tpl-preview-frame .tpl-view.is-zoomed #previewImage {
+  max-width: none;
+  max-height: none;
+  outline: 0;
+}
+
+/* A finger pans here, on a box too (startDrag leaves it to the browser). */
+.tpl-view.is-zoomed .tpl-boxframe {
+  touch-action: auto;
+}
+
+/* ── On device: EWOK's own drawing of a phone or tablet ── */
+/* The frame is sized by its width; everything on the screen is in cqmin, a
+   hundredth of the screen's shorter side, so it looks the same at any zoom. */
+
+.tpl-view-hint {
+  margin: var(--space-sm) 0 0;
+}
+
+.tpl-preview .tpl-mock-picks {
+  gap: var(--space-sm);
+}
+
+.tpl-preview .tpl-mock-picks .control-group {
+  margin-bottom: var(--space-sm);
+}
+
+.tpl-mock {
+  container-type: size;
+  position: relative;
+  width: min(100%, calc(var(--tpl-fit-h) * var(--mock-ratio, 0.5)));
+  aspect-ratio: var(--mock-ratio, 0.5);
+  margin: 0 auto;
+  line-height: 1.2;
+  user-select: none;
+}
+
+.tpl-mock-body {
+  position: absolute;
+  inset: 0;
+  border-radius: 15cqmin;
+  background: var(--roster-gray-950);
+  box-shadow: inset 0 0 0 max(1px, 0.7cqmin) var(--roster-gray-600);
+}
+
+[data-kind="tablet"] .tpl-mock-body {
+  border-radius: 6cqmin;
+}
+
+.dark .tpl-mock-body {
+  box-shadow: inset 0 0 0 max(1px, 0.7cqmin) var(--roster-gray-500);
+}
+
+.tpl-mock-screen {
+  container-type: size;
+  position: absolute;
+  overflow: hidden;
+  border-radius: 11.5cqmin;
+  background: var(--roster-black);
+  color: var(--roster-white);
+  font-family: var(--font-sans);
+}
+
+[data-kind="tablet"] .tpl-mock-screen {
+  border-radius: 2.5cqmin;
+}
+
+[data-kind="button"] .tpl-mock-screen {
+  border-radius: 0;
+}
+
+/* Placed by drawMock(): it fills the screen, and the screen crops it. */
+.tpl-preview-frame .tpl-mock .tpl-mock-wall {
+  position: absolute;
+  max-width: none;
+  max-height: none;
+  box-shadow: none;
+  outline: 0;
+}
+
+.tpl-mock-eye {
+  position: absolute;
+  top: 2.8cqmin;
+  left: 35%;
+  width: 30%;
+  height: 8.5cqmin;
+  border-radius: 5cqmin;
+  background: var(--roster-gray-950);
+}
+
+.tpl-mock-home {
+  position: absolute;
+  left: 50%;
+  bottom: 2.5cqmin;
+  width: 14cqmin;
+  height: 14cqmin;
+  border: max(1px, 0.7cqmin) solid var(--roster-gray-500);
+  border-radius: 50%;
+  transform: translateX(-50%);
+}
+
+.tpl-mock-zone {
+  position: absolute;
+  overflow: hidden;
+  text-shadow: 0 0 1.5cqmin color-mix(in srgb, var(--roster-gray-950) 35%, transparent);
+}
+
+.tpl-mock-zone.is-light {
+  color: var(--roster-gray-900);
+  text-shadow: none;
+}
+
+.tpl-mock-zone svg {
+  display: block;
+  fill: currentColor;
+}
+
+.tpl-mock-status {
+  position: absolute;
+  top: 3.6cqmin;
+  left: 9cqmin;
+  right: 8cqmin;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 6cqmin;
+  font-size: 4.4cqmin;
+  font-weight: 600;
+}
+
+.tpl-mock-signs {
+  display: flex;
+  gap: 1cqmin;
+}
+
+.tpl-mock-signs svg {
+  width: 5.5cqmin;
+  height: 5.5cqmin;
+}
+
+[data-kind="button"] .tpl-mock-status {
+  top: 1cqmin;
+  left: 4cqmin;
+  right: 3cqmin;
+  height: 4.5cqmin;
+  font-size: 3.6cqmin;
+}
+
+[data-kind="tablet"] .tpl-mock-status {
+  top: 0.8cqmin;
+  left: 2.5cqmin;
+  right: 2.5cqmin;
+  height: 2.4cqmin;
+  font-size: 1.9cqmin;
+}
+
+[data-kind="tablet"] .tpl-mock-signs svg {
+  width: 2.3cqmin;
+  height: 2.3cqmin;
+}
+
+.tpl-mock-date,
+.tpl-mock-time {
+  position: absolute;
+  left: 0;
+  right: 0;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.tpl-mock-date {
+  top: 17cqmin;
+  font-size: 5.6cqmin;
+  font-weight: 600;
+}
+
+.tpl-mock-time {
+  top: 24cqmin;
+  font-size: 25cqmin;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-kind="button"] .tpl-mock-date {
+  top: 36cqmin;
+}
+
+[data-kind="button"] .tpl-mock-time {
+  top: 12cqmin;
+  font-size: 23cqmin;
+  font-weight: 300;
+}
+
+[data-kind="tablet"] .tpl-mock-date {
+  top: 6.5cqmin;
+  font-size: 2.8cqmin;
+}
+
+[data-kind="tablet"] .tpl-mock-time {
+  top: 10.5cqmin;
+  font-size: 14cqmin;
+}
+
+.tpl-mock-button {
+  position: absolute;
+  bottom: 9cqmin;
+  left: 11cqmin;
+  display: grid;
+  place-items: center;
+  width: 13cqmin;
+  height: 13cqmin;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--roster-gray-600) 55%, transparent);
+  backdrop-filter: blur(2cqmin);
+  color: var(--roster-white);
+}
+
+.tpl-mock-button:last-child {
+  left: auto;
+  right: 11cqmin;
+}
+
+.tpl-mock-button svg {
+  width: 6.4cqmin;
+  height: 6.4cqmin;
+}
+
+.dark .tpl-mock-button {
+  background: color-mix(in srgb, var(--roster-gray-950) 60%, transparent);
+}
+
+[data-kind="tablet"] .tpl-mock-button {
+  bottom: 1.2cqmin;
+  left: 2.5cqmin;
+  width: 4.6cqmin;
+  height: 4.6cqmin;
+}
+
+[data-kind="tablet"] .tpl-mock-button:last-child {
+  left: auto;
+  right: 2.5cqmin;
+}
+
+[data-kind="tablet"] .tpl-mock-button svg {
+  width: 2.6cqmin;
+  height: 2.6cqmin;
+}
+
+.tpl-mock-line {
+  position: absolute;
+  bottom: 2.2cqmin;
+  left: 33%;
+  width: 34%;
+  height: 1.3cqmin;
+  border-radius: 1cqmin;
+  background: currentColor;
+}
+
+[data-kind="tablet"] .tpl-mock-line {
+  bottom: 0.8cqmin;
+  left: 38%;
+  width: 24%;
+  height: 0.6cqmin;
+}
+
+.tpl-mock-hint {
+  position: absolute;
+  bottom: 5cqmin;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 4.4cqmin;
+}
+
+.tpl-mock-grid {
+  position: absolute;
+  display: grid;
+  justify-content: space-evenly;
+  align-content: space-evenly;
+  overflow: hidden;
+}
+
+/* Plain tiles with a bar for the name: they show what gets covered. */
+.tpl-mock-icon {
+  position: relative;
+  width: 15cqmin;
+  height: 15cqmin;
+  border-radius: 3.6cqmin;
+  background: var(--roster-gray-100);
+}
+
+.tpl-mock-icon::before {
+  content: "";
+  position: absolute;
+  inset: 28%;
+  border-radius: 50%;
+  background: var(--roster-primary-400);
+}
+
+.tpl-mock-icon:nth-child(3n + 2) {
+  background: var(--roster-primary-500);
+}
+
+.tpl-mock-icon:nth-child(3n + 2)::before {
+  border-radius: 20%;
+  background: var(--roster-primary-100);
+}
+
+.tpl-mock-icon:nth-child(5n + 3) {
+  background: var(--roster-gray-700);
+}
+
+.tpl-mock-icon:nth-child(5n + 3)::before {
+  inset: 40% 22%;
+  border-radius: 1cqmin;
+  background: var(--roster-amber-400);
+}
+
+.dark .tpl-mock-icon {
+  background: var(--roster-gray-800);
+}
+
+.dark .tpl-mock-icon:nth-child(3n + 2) {
+  background: var(--roster-primary-700);
+}
+
+.dark .tpl-mock-icon:nth-child(5n + 3) {
+  background: var(--roster-gray-950);
+}
+
+.tpl-mock-grid .tpl-mock-icon {
+  margin-bottom: 4cqmin;
+}
+
+.tpl-mock-grid .tpl-mock-icon::after {
+  content: "";
+  position: absolute;
+  top: calc(100% + 1.6cqmin);
+  left: 15%;
+  width: 70%;
+  height: 1.6cqmin;
+  border-radius: 1cqmin;
+  background: color-mix(in srgb, var(--roster-white) 85%, transparent);
+  box-shadow: 0 0 0.6cqmin color-mix(in srgb, var(--roster-gray-950) 60%, transparent);
+}
+
+[data-kind="tablet"] .tpl-mock-icon {
+  width: 8cqmin;
+  height: 8cqmin;
+  border-radius: 2cqmin;
+}
+
+[data-kind="tablet"] .tpl-mock-grid .tpl-mock-icon::after {
+  top: calc(100% + 1cqmin);
+  height: 1cqmin;
+}
+
+.tpl-mock-dock {
+  position: absolute;
+  left: 3cqmin;
+  right: 3cqmin;
+  bottom: 3cqmin;
+  display: flex;
+  justify-content: space-evenly;
+  align-items: center;
+  height: 23cqmin;
+  border-radius: 8cqmin;
+  background: color-mix(in srgb, var(--roster-white) 40%, transparent);
+  backdrop-filter: blur(3cqmin);
+}
+
+.dark .tpl-mock-dock {
+  background: color-mix(in srgb, var(--roster-gray-950) 50%, transparent);
+}
+
+[data-kind="button"] .tpl-mock-dock {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  border-radius: 0;
+}
+
+[data-kind="tablet"] .tpl-mock-dock {
+  left: 0;
+  right: 0;
+  bottom: 1.6cqmin;
+  height: 11.5cqmin;
+  border-radius: 3.5cqmin;
 }
 
 /* ── The live strip: the preview beside the field, on a phone ── */
