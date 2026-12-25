@@ -140,6 +140,18 @@ def test_a_design_that_does_not_render_has_no_thumbnail_but_is_kept(client):
     assert client.get(f"{URL}/a1").get_json()["body"] == broken
 
 
+def test_a_picture_drawn_while_its_card_is_removed_leaves_no_folder(client, monkeypatch):
+    put(client)
+    real = shelf_api.render_with_lint
+
+    def slow(*args, **kwargs):
+        shelf.remove(config.TEMPLATE_SHELF_FOLDER, "a1-x", 1)
+        return real(*args, **kwargs)
+    monkeypatch.setattr(shelf_api, "render_with_lint", slow)
+    assert client.get(f"{URL}/a1-x/thumb").status_code == 404
+    assert not os.path.exists(os.path.join(config.TEMPLATE_SHELF_FOLDER, "a1-x"))
+
+
 def test_remove_and_bring_back(client):
     put(client)
     gone = client.delete(f"{URL}/a1-x")

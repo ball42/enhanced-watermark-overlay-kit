@@ -167,7 +167,10 @@ def _picture(tid, prefix, body, size):
     image.thumbnail((SIZES[size], SIZES[size]))
     buffer = io.BytesIO()
     image.save(buffer, "JPEG", quality=THUMB_JPEG_QUALITY)
-    os.makedirs(folder, exist_ok=True)
+    try:
+        os.mkdir(folder)  # never the card's own folder: it may have been removed meanwhile
+    except FileExistsError:
+        pass
     partial = f"{cached}.{os.getpid()}.{time.time_ns()}.part"
     with open(partial, "wb") as handle:
         handle.write(buffer.getvalue())
@@ -187,6 +190,8 @@ def _serve_picture(tid, prefix, doc):
         return send_file(_picture(tid, prefix, doc["body"], size), mimetype="image/jpeg", max_age=0)
     except TemplateError as err:
         return jsonify({"error": f"This design can't be drawn yet: {'; '.join(err.problems[:2])}"}), 422
+    except FileNotFoundError:
+        return _gone()
     except (KeyError, TypeError, ValueError, OSError) as err:
         return jsonify({"error": f"This design can't be drawn yet: {err}"}), 422
 

@@ -395,7 +395,7 @@ def removed(folder):
     for key, tid, stamp in _trashed(folder):
         doc = _read_in(os.path.join(_trash(folder), key))
         if doc:
-            out.append({"key": key, "id": tid, "name": doc.get("name") or "", "removed": stamp,
+            out.append({"key": key, "id": tid, "rev": doc["rev"], "name": doc.get("name") or "", "removed": stamp,
                         "goes": stamp + TRASH_DAYS * DAY, **_counts(doc["body"])})
     return out
 
@@ -408,6 +408,8 @@ def put_back(folder, key):
         if not match_ or not os.path.isdir(os.path.join(_trash(folder), key)):
             return None
         target = _card_folder(folder, match_["id"])
+        if target and os.path.isdir(target) and os.listdir(target) == [THUMBS]:
+            shutil.rmtree(target)  # only pictures, drawn while the card was being removed
         if not target or os.path.exists(target):
             raise Taken(match_["id"])
         os.replace(os.path.join(_trash(folder), key), target)

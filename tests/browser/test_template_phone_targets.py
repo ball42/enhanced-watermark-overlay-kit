@@ -144,18 +144,23 @@ def downloads_cleared(page, tmp_path):
     page.click("#downloadsClear")
 
 
-def recent_templates(page, tmp_path):
+def shelf_of_this_browser(page, tmp_path):
+    """Designs only this browser holds, and one removed here, with EWOK away."""
+    page.context.route("**/api/template/shelf**", lambda route: route.abort())
+    page.context.route("**/api/template/shelf/**", lambda route: route.abort())
     for name in ("Front office iPads", "Library kiosk", "Science wing"):
         page.fill("#tplName", name)
         page.once("dialog", lambda d: d.accept())
         page.click("#moreActions > summary")
         page.click("#newTemplate")
     page.fill("#tplName", "Lobby")
-    page.click("#moreActions > summary")
-    page.click("#showRecent")
-    page.click('[aria-label="Remove Science wing"]')
-    page.click('[aria-label="Remove Library kiosk"]')
-    page.click("#recentRemoved > summary")
+    page.evaluate("""() => { const list = JSON.parse(localStorage.getItem('ewok-drafts'));
+      const last = list.pop();
+      localStorage.setItem('ewok-drafts-removed', JSON.stringify([{ ...last, removedAt: Date.now() }]));
+      localStorage.setItem('ewok-drafts', JSON.stringify(list)); }""")
+    page.click("#openShelf")
+    page.wait_for_selector('[aria-label="Open Science wing"]')
+    page.click("#shelfRemoved > summary")
 
 
 def deleted_assets(page, tmp_path):
@@ -271,7 +276,7 @@ def shelf_not_saved(page, tmp_path):
 
 
 STATES = [as_first_opened, shelf_empty, shelf_cards, shelf_removed, shelf_versions, shelf_not_saved, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
-          a_layer("panel"), more_menu, preflight, downloads, downloads_cleared, recent_templates,
+          a_layer("panel"), more_menu, preflight, downloads, downloads_cleared, shelf_of_this_browser,
           deleted_assets, devices_tab, stress_tab,
           warnings_and_saved_sample, a_bad_and_a_clear_colour, roles, a_set, a_device_list]
 

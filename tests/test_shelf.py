@@ -222,6 +222,15 @@ def test_day_31_goes_but_not_while_the_clock_has_jumped(folder):
     assert shelf.removed(folder) == [] and files(folder) == []
 
 
+def test_put_back_works_over_a_folder_that_holds_only_pictures(folder):
+    """A picture still being drawn while its card was removed left one."""
+    shelf.save(folder, "a1", body(), "r1", [], T0)
+    key = shelf.remove(folder, "a1", T0 + 1)
+    os.makedirs(os.path.join(folder, "a1", shelf.THUMBS))
+    assert shelf.put_back(folder, key) == "a1"
+    assert shelf.read(folder, "a1")["rev"] == "r1"
+
+
 def test_put_back_never_lands_on_a_card_made_since(folder):
     shelf.save(folder, "a1", body("First"), "r1", [], T0)
     key = shelf.remove(folder, "a1", T0 + 1)
