@@ -146,7 +146,8 @@ def _read_in(path):
         doc["body"] = check_body(doc["body"])
     except (Refused, KeyError, TypeError):
         return None
-    if not isinstance(doc.get("rev"), str) or not isinstance(doc.get("at"), (int, float)):
+    # The rev is part of a picture's file name, so one that is not a rev is not read.
+    if not valid_id(doc.get("rev")) or not isinstance(doc.get("at"), (int, float)):
         return None
     return doc
 

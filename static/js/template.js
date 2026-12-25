@@ -91,7 +91,8 @@
   let draftRev = null; // what this tab last wrote to it
   let theirs = null; // another tab's newer version of this draft, waiting on Load or Keep mine
 
-  const newDraftId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  // Also the template's folder on the shelf: lower-case letters and digits around one hyphen.
+  const newDraftId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8) || '0'}`;
   const draftKey = (id) => DRAFT_PREFIX + id;
 
   function parseJson(text) {
@@ -5246,10 +5247,9 @@
     const what = el('div', 'tpl-card-what');
     what.append(el('strong', 'tpl-card-name', name), el('span', 'tpl-download-when', canvasWords(c)),
       el('span', 'tpl-download-when', 'Edited ' + when(c.at)));
-    if (c.download) {
-      const badge = el('span', 'rb-badge rb-badge--info');
+    const badge = c.download ? el('span', 'rb-badge rb-badge--info') : null;
+    if (badge) {
       badge.append(icon('fa-download'), ' v' + c.download.n + ' downloaded' + (c.download.at ? ' ' + day(c.download.at) : ''));
-      what.append(badge);
     }
     const acts = el('div', 'tpl-row-acts');
     const versions = rowButton('rb-btn--outline ewok-btn--neutral', 'fa-clock-rotate-left', 'Versions (' + c.versions + ')',
@@ -5262,12 +5262,12 @@
       what.append(tag);
       acts.append(versions);
     } else {
-      const open = rowButton('', null, 'Open', 'Open ' + name, () => openCard(c));
+      const open = rowButton('rb-btn--outline ewok-btn--neutral', null, 'Open', 'Open ' + name, () => openCard(c));
       const remove = rowButton('rb-btn--ghost tpl-recent-remove', 'fa-trash', 'Remove', 'Remove ' + name, () => removeCard(c));
       remove.title = 'Remove';
       acts.append(open, versions, remove);
     }
-    li.append(cardPicture(cardThumb(c)), what, acts);
+    li.append(cardPicture(cardThumb(c)), what, ...(badge ? [badge] : []), acts); // the badge has a row of its own on a phone
     return li;
   }
 

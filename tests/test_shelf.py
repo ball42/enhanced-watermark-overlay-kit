@@ -240,6 +240,17 @@ def test_match_finds_the_card_with_the_same_design(folder):
     assert shelf.match(folder, body("Three")) is None
 
 
+def test_a_current_whose_rev_is_not_a_rev_is_not_read(folder):
+    shelf.save(folder, "a1", body(), "r1", [], T0)
+    path = os.path.join(folder, "a1", "current.json")
+    with open(path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    doc["rev"] = "../../x"
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh)
+    assert shelf.read(folder, "a1") is None and shelf.cards(folder) == []
+
+
 def test_stored_files_are_plain_json(folder):
     shelf.save(folder, "a1", body(), "r1", [], T0)
     with open(os.path.join(folder, "a1", "current.json"), encoding="utf-8") as fh:

@@ -1,9 +1,10 @@
 """The shelf in a browser: every design saved to disk, Open as a gallery,
 versions, two editors of one template, and EWOK away."""
 
-import io
 import json
-import os
+from importlib import resources
+
+import pytest
 
 import config
 from utils import shelf
@@ -248,6 +249,36 @@ def test_designs_already_in_the_browser_move_to_disk(page):
     assert cards["From last month"]["at"] == 1700000000000  # its own date, not today's
 
 
+def test_a_design_changed_here_and_elsewhere_while_closed_becomes_two_cards(page):
+    ready(page)
+    page.fill("#tplName", "Mine, first")
+    saved(page)
+    tid = page.evaluate("JSON.parse(sessionStorage.getItem('ewok-draft-tab')).id")
+    page.once("dialog", lambda d: d.accept())
+    page.click("#moreActions > summary")
+    page.click("#newTemplate")
+    page.fill("#tplName", "Another design")
+    saved(page)
+    # Another browser saves the first card, and this browser's own draft of it moved on too.
+    folder = config.TEMPLATE_SHELF_FOLDER
+    shelf.save(folder, tid, body("Theirs"), "zz9", [shelf.read(folder, tid)["rev"]], T0 * 2)
+    page.evaluate("""(id) => {
+      const draft = JSON.parse(localStorage.getItem('ewok-draft:' + id));
+      draft.template.name = 'Mine, second';
+      draft.rev = 'mine2';
+      localStorage.setItem('ewok-draft:' + id, JSON.stringify(draft));
+    }""", tid)
+    page.reload()
+    page.wait_for_selector("#previewImage:not([hidden])")
+    for _ in range(50):
+        if len(on_disk()) == 3:
+            break
+        page.wait_for_timeout(100)
+    assert sorted(on_disk()) == ["Another design", "Mine, second", "Theirs"]
+    assert on_disk()["Theirs"]["id"] == tid  # the shelf's copy kept its card; this browser's got a new one
+    assert page.input_value("#tplName") == "Another design"
+
+
 def package(name):
     return json.dumps(body(name)["template"]).encode()
 
@@ -307,6 +338,36 @@ def test_remove_waits_30_days_with_undo_and_restore(page):
     page.click('[aria-label="Restore Library kiosks"]')
     page.wait_for_function("document.querySelectorAll('#shelfList .tpl-card').length === 2")
     assert sorted(on_disk()) == ["Library kiosks", "Ward tablets"]
+
+
+AXE = resources.files("axe_playwright_python").joinpath("axe.min.js").read_text()
+VIOLATIONS = """axe.run('#shelfDialog').then((r) => r.violations.map((v) =>
+  v.id + ': ' + v.nodes.map((n) => n.target.join(' ')).join(', ')))"""
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_shelf_and_a_version_list_pass_axe_in_light_and_dark(page, scheme):
+    seed("a1", "Ward tablets")
+    shelf.add_version(config.TEMPLATE_SHELF_FOLDER, "a1", body("Ward tablets"), "download", T0 + 1,
+                      file="ward.brander.json", sha256="ab" * 32)
+    seed("b2", "Library kiosks", T0 + 5)
+    page.emulate_media(color_scheme=scheme)
+    ready(page)
+    page.click("#shelfClose")  # a new tab opens on the shelf
+    page.fill("#tplName", "Front desk")
+    saved(page)
+    open_shelf(page)
+    page.evaluate(AXE)
+    assert page.evaluate(VIOLATIONS) == []
+    page.click('[aria-label="Versions of Ward tablets"]')
+    page.wait_for_selector("#versionList li >> nth=1")
+    page.click("#versionList li >> nth=1 >> button >> nth=0")
+    assert page.evaluate(VIOLATIONS) == []
+    page.click("#shelfBack")
+    page.click('[aria-label="Remove Library kiosks"]')
+    page.wait_for_selector('[aria-label="Undo removing Library kiosks"]')
+    page.click("#shelfRemoved > summary")
+    assert page.evaluate(VIOLATIONS) == []
 
 
 def test_a_shelf_that_can_not_be_read_says_so(page):

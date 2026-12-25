@@ -44,8 +44,10 @@ def test_adds_are_neutral_outlines_and_buttons_have_no_margin(page):
     for el in (add, solid, page.locator('[aria-label="Delete layer 1"]')):
         assert el.evaluate(WEIGHT)["margin"] == "0px"
     # The download's ▾ preflight toggle is the other half of the same split button.
-    assert page.locator("#templateEditor .rb-btn:not(.rb-btn--outline):not(.rb-btn--ghost)"
-                        ":not(.tpl-jawa-toggle)").count() == 1
+    # One solid per view: the page has Download, and the shelf (a dialog) New template.
+    solid = "#templateEditor .rb-btn:not(.rb-btn--outline):not(.rb-btn--ghost):not(.tpl-jawa-toggle)"
+    assert page.locator(f"{solid}:not(dialog *)").count() == 1
+    assert page.locator(f"{solid}:is(dialog *)").evaluate_all("(all) => all.map((b) => b.id)") == ["shelfNew"]
 
 
 def test_photo_editor_has_one_solid_button(page, tmp_path):

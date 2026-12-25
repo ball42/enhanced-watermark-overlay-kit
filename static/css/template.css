@@ -2152,8 +2152,8 @@ button.tpl-fleet-fact-link {
   overflow-wrap: anywhere;
 }
 
-.tpl-card .rb-badge {
-  margin-top: var(--space-xs);
+.tpl-card > .rb-badge {
+  align-self: flex-start;
 }
 
 .tpl-card .tpl-row-acts .rb-btn:first-child {
@@ -2300,8 +2300,13 @@ button.tpl-fleet-fact-link {
     padding: var(--space-xs);
   }
 
+  .tpl-card > .rb-badge,
   .tpl-card .tpl-row-acts {
     grid-column: 1 / -1;
+  }
+
+  .tpl-card > .rb-badge {
+    justify-self: start;
   }
 
   .tpl-versions {
@@ -2615,8 +2620,17 @@ button.tpl-fleet-fact-link {
   #templateEditor :is(small, .rb-badge, .tpl-actionbar-name label, .tpl-box label, .tpl-variant-key, .tpl-variant-list label,
     .tpl-device-grid figcaption, .tpl-saved-sub, .tpl-fleet *, .tpl-fleet-summary :not(.tpl-fleet-figure, .tpl-fleet-figure-of, i),
     .tpl-fleet-progress-text, .tpl-preflight-verdict, .tpl-download-when, .tpl-recent-now, .tpl-download-sha, .tpl-canvas-bar-label,
-    .tpl-frame-cap) {
+    .tpl-frame-cap, .tpl-shelf-state, .tpl-card-thumb span, .tpl-version-view figcaption) {
     font-size: 0.875rem;
+  }
+
+  /* Saved or not, on a line of its own under the name, so the name keeps its width. */
+  .tpl-actionbar .tpl-actionbar-name {
+    flex-wrap: wrap;
+  }
+
+  .tpl-shelf-state {
+    flex-basis: 100%;
   }
 
   /* At 200% text a row wraps rather than push its last button off the side. */

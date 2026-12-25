@@ -57,6 +57,8 @@ def test_open_over_an_edited_design_asks_and_cancel_changes_nothing(page):
     # Past the render of the last edit, which becomes its thumbnail.
     page.wait_for_function("!document.querySelector('.tpl-preview').classList.contains('is-stale')")
     page.wait_for_timeout(100)
+    # And past its save to the shelf, which notes the rev the disk confirmed.
+    page.wait_for_function("document.querySelector('#shelfState').textContent.includes('Saved')")
     stored = page.evaluate("JSON.stringify(localStorage)")
     asked = []
     page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
