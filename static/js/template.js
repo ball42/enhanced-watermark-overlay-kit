@@ -5211,16 +5211,8 @@
         goes: dated ? r.removedAt + KEEP_DAYS * DAY_MS : null,
         restore: () => restoreLocal(r.id), forget: () => forgetLocal(r.id) });
     }
-    const li = el('li', 'tpl-download');
-    const what = el('div', 'tpl-download-what');
-    what.append(el('strong', 'tpl-download-file', name),
-      el('span', 'tpl-download-when', 'Removed ' + when(r.removed) + ' · ' + count(r.layers, 'layer')),
-      el('span', 'tpl-download-when', 'Goes for good ' + day(r.goes)));
-    const acts = el('div', 'tpl-row-acts');
-    acts.append(rowButton('rb-btn--outline ewok-btn--neutral', 'fa-rotate-left', 'Restore', 'Restore ' + name,
-      () => restoreCard(r.key, name)));
-    li.append(what, acts);
-    return li;
+    return removedRow({ name, how: 'Removed ' + when(r.removed) + ' · ' + count(r.layers, 'layer'), goes: r.goes,
+      restore: () => restoreCard(r.key, name), forget: () => forgetCard(r.key, name) });
   }
 
   // focus: the aria-label of the button to land on after a redraw.
@@ -5479,6 +5471,23 @@
     drawShelf('Open ' + name);
   }
 
+  // Delete one removed template, versions and all, before its 30 days are up.
+  async function forgetCard(key, name) {
+    if (!confirm('Delete ' + name + " and its versions forever? They can't be brought back.")) return;
+    let said;
+    try {
+      const resp = await fetch(SHELF_URL + '/removed/' + encodeURIComponent(key), { method: 'DELETE' });
+      said = resp.ok ? 'Deleted ' + name + ' forever.' : 'Not deleted: ' + (await readJson(resp)).error;
+    } catch (err) {
+      shelfLine('Not deleted: could not reach EWOK.');
+      return;
+    }
+    if (!await loadShelf()) return;
+    drawShelf();
+    shelfLine(said);
+    focusRemoved();
+  }
+
   // ── One card's versions ────────────────────────────
 
   const VERSION_WORDS = {
@@ -5494,6 +5503,15 @@
   }
 
   const versionContents = (v) => [count(v.layers, 'layer'), v.canvases > 1 && count(v.canvases, 'canvas')].filter(Boolean).join(', ');
+
+  // A version keeps the design, not its pictures: what became of those since.
+  function artWords({ changed, missing, unknown }) {
+    const are = (ids, one, more) => inWords(ids) + (ids.length === 1 ? one : more);
+    return [changed.length && are(changed, ' was replaced since', ' were replaced since'),
+      missing.length && are(missing, ' is not in the library any more', ' are not in the library any more'),
+      unknown.length && are(unknown, ' may be another picture now', ' may be other pictures now')
+        + ': EWOK did not note it when it kept this version'].filter(Boolean).join('. ') + '.';
+  }
 
   async function showVersions(c, said = '') {
     let body;
@@ -5530,6 +5548,11 @@
       what.append(el('span', 'tpl-download-when tpl-download-file',
         [v.file, v.sha256 && 'sha256 ' + v.sha256.slice(0, 12)].filter(Boolean).join(' · ')));
     }
+    if (v && v.art) {
+      const art = el('span', 'tpl-card-tag');
+      art.append(icon('fa-triangle-exclamation'), ' ' + artWords(v.art) + (v.art.changed.length ? " The picture shows today's." : ''));
+      what.append(art);
+    }
     const from = v ? words + ' from ' + when(at) : 'the design as it is now';
     const acts = el('div', 'tpl-row-acts');
     const show = rowButton('rb-btn--outline ewok-btn--neutral', showing ? 'fa-check' : 'fa-eye', showing ? 'Showing' : 'Preview',
@@ -5553,7 +5576,8 @@
     $('#versionList').replaceChildren(versionRow(null), ...versions.map(versionRow));
     const img = $('#versionImage');
     const src = picked ? cardUrl(card.id, '/versions/' + picked.id + '/thumb?size=large') : cardThumb(card, 'large');
-    const caption = versionWords(picked)[1] + ' · ' + (picked ? '' : 'Edited ') + when(picked ? picked.at : current.at);
+    const caption = versionWords(picked)[1] + ' · ' + (picked ? '' : 'Edited ') + when(picked ? picked.at : current.at)
+      + (picked && picked.art ? ' · ' + artWords(picked.art).slice(0, -1) : '');
     img.hidden = false;
     img.onerror = () => {
       img.hidden = true;
@@ -5566,13 +5590,21 @@
     if (to) to.focus();
   }
 
-  async function restoreVersion(v, from) {
+  // today: the person was told which pictures differ, and said to go ahead.
+  async function restoreVersion(v, from, today = false) {
     const { card } = versionData;
     const say = (text) => { $('#versionStatus').textContent = text; };
     let doc;
     try {
-      const resp = await fetch(cardUrl(card.id, '/versions/' + v.id + '/restore'), { method: 'POST' });
+      const resp = await fetch(cardUrl(card.id, '/versions/' + v.id + '/restore' + (today ? '?art=today' : '')), { method: 'POST' });
       doc = await readJson(resp);
+      if (resp.status === 409 && doc.art) {
+        if (confirm('Restore ' + from + '? ' + artWords(doc.art) + " The design comes back with the library's pictures as "
+          + "they are, today's. A replaced or deleted one waits 30 days under Assets, Recently deleted.")) {
+          await restoreVersion(v, from, true);
+        } else say('Not restored: the template is as it was.');
+        return;
+      }
       if (!resp.ok) {
         say('Not restored: ' + doc.error);
         return;

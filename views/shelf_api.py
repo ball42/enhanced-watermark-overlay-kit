@@ -43,6 +43,35 @@ def _clock_ok():
     return time.time() - template_api._steady() - template_api._CLOCK_OFFSET <= DAY
 
 
+def _art():
+    """For utils/shelf.py: the digest of each picture a design uses, as the
+    library has it now. Reads a file once per request."""
+    digests = {}
+
+    def digest(asset_id):
+        if asset_id not in digests:
+            path = template_api._asset_path(asset_id)
+            try:
+                with open(path, "rb") as handle:
+                    digests[asset_id] = hashlib.file_digest(handle, "sha256").hexdigest()
+            except (TypeError, OSError):  # not in the library, or gone meanwhile
+                digests[asset_id] = None
+        return digests[asset_id]
+
+    return lambda body: {asset_id: digest(asset_id) for asset_id in _body_assets(body)}
+
+
+def _body_assets(body):
+    """The asset ids of a design on every canvas. The shelf keeps designs that
+    don't validate too; one whose assets can't be read has none."""
+    try:
+        ids = asset_ids(body["template"]) + [canvas["background"]["asset"] for canvas in body["canvases"] or []
+                                             if (canvas.get("background") or {}).get("asset")]
+        return list(dict.fromkeys(i for i in ids if isinstance(i, str)))
+    except (AttributeError, KeyError, TypeError):
+        return []
+
+
 def _gone():
     return jsonify({"error": GONE}), 404
 
@@ -84,7 +113,7 @@ def save(tid):
         return jsonify({"error": "Send JSON with a body, its rev and the revs it has seen."}), 400
     try:
         return jsonify(shelf.save(_folder(), tid, sent.get("body"), sent.get("rev"), sent.get("seen"),
-                                  _now(), at=sent.get("at")))
+                                  _now(), at=sent.get("at"), art=_art()))
     except shelf.Refused as err:
         return jsonify({"error": str(err)}), 400
     except shelf.Conflict as err:
@@ -108,13 +137,22 @@ def bring_back(key):
     return jsonify({"id": tid}) if tid else (jsonify({"error": "That template is no longer in the trash."}), 404)
 
 
+@shelf_bp.route("/removed/<key>", methods=["DELETE"])
+def delete_forever(key):
+    try:
+        done = shelf.delete_forever(_folder(), key)
+    except OSError as err:
+        return jsonify({"error": f"Some of its files could not be deleted ({err.strerror})."}), 500
+    return jsonify({"deleted": key}) if done else (jsonify({"error": "That template is no longer in the trash."}), 404)
+
+
 @shelf_bp.route("/<tid>/versions", methods=["GET"])
 def list_versions(tid):
     doc = shelf.read(_folder(), tid)
     if not doc:
         return _gone()
     body = doc["body"]
-    return jsonify({"versions": shelf.versions(_folder(), tid),
+    return jsonify({"versions": shelf.versions(_folder(), tid, art=_art()),
                     "current": {"rev": doc["rev"], "at": doc["at"], "name": doc.get("name") or "",
                                 "layers": len(body["template"]["layers"]), "canvases": len(body["canvases"] or [])}})
 
@@ -126,7 +164,7 @@ def keep_version(tid):
         return jsonify({"error": "Send JSON with a body and why it is kept."}), 400
     try:
         kept = shelf.add_version(_folder(), tid, sent.get("body"), sent.get("why"), _now(),
-                                 file=sent.get("file"), sha256=sent.get("sha256"))
+                                 file=sent.get("file"), sha256=sent.get("sha256"), art=_art())
     except shelf.Refused as err:
         return jsonify({"error": str(err)}), 400
     return jsonify(kept) if kept else _gone()
@@ -134,7 +172,16 @@ def keep_version(tid):
 
 @shelf_bp.route("/<tid>/versions/<vid>/restore", methods=["POST"])
 def restore(tid, vid):
-    doc = shelf.restore(_folder(), tid, vid, _now())
+    """409 with art, writing nothing, when a picture of the version was
+    replaced, is gone or was never noted: the page says so and posts again
+    with ?art=today."""
+    art = _art()
+    old = shelf.version(_folder(), tid, vid)
+    changes = shelf.art_changes(old, art(old["body"])) if old else None
+    if changes and request.args.get("art") != "today":
+        ids = ", ".join(changes["changed"] + changes["missing"] + changes["unknown"])
+        return jsonify({"error": f"Pictures may differ from when this version was kept: {ids}.", "art": changes}), 409
+    doc = shelf.restore(_folder(), tid, vid, _now(), art=art)
     return jsonify(_public(doc)) if doc else (jsonify({"error": "That version is no longer kept."}), 404)
 
 

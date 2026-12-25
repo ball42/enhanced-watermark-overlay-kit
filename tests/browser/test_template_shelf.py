@@ -7,6 +7,7 @@ from importlib import resources
 import pytest
 
 import config
+from tests.conftest import make_test_image
 from utils import shelf
 
 T0 = 1_700_000_000_000  # in the past: versions made by the page come after it
@@ -338,6 +339,71 @@ def test_remove_waits_30_days_with_undo_and_restore(page):
     page.click('[aria-label="Restore Library kiosks"]')
     page.wait_for_function("document.querySelectorAll('#shelfList .tpl-card').length === 2")
     assert sorted(on_disk()) == ["Library kiosks", "Ward tablets"]
+
+
+def test_delete_forever_names_the_template_and_leaves_the_others(page):
+    for n, (tid, name) in enumerate((("a1", "Ward tablets"), ("b2", "Library kiosks"))):
+        seed(tid, name, T0 + n)
+        shelf.remove(config.TEMPLATE_SHELF_FOLDER, tid, page.evaluate("Date.now()") - n)
+    ready(page)
+    open_shelf(page)
+    page.click("#shelfRemoved > summary")
+    asked = []
+    page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    page.click('[aria-label="Delete Ward tablets forever"]')
+    assert asked == ["Delete Ward tablets and its versions forever? They can't be brought back."]
+    assert len(shelf.removed(config.TEMPLATE_SHELF_FOLDER)) == 2
+    page.once("dialog", lambda d: d.accept())
+    page.click('[aria-label="Delete Ward tablets forever"]')
+    page.wait_for_function("document.querySelector('#shelfStatus').textContent === 'Deleted Ward tablets forever.'")
+    assert [r["name"] for r in shelf.removed(config.TEMPLATE_SHELF_FOLDER)] == ["Library kiosks"]
+    assert page.inner_text("#shelfRemovedCount") == "1"
+    assert page.evaluate("document.activeElement.matches('#shelfRemoved > summary')")
+    page.once("dialog", lambda d: d.accept())
+    page.click('[aria-label="Delete Library kiosks forever"]')
+    page.wait_for_selector("#shelfRemoved", state="hidden")
+    assert page.evaluate("document.activeElement.id") == "shelfSearch"
+
+
+def upload_logo(page, color, asset_id="logo"):
+    answer = page.request.post("/api/template/assets", multipart={
+        "file": {"name": f"{asset_id}.png", "mimeType": "image/png",
+                 "buffer": make_test_image(80, 80, color).getvalue()}, "replace": "yes"})
+    assert answer.ok
+
+
+def test_a_version_whose_logo_was_replaced_says_so_and_restore_asks(page):
+    design = body("Front desk")
+    design["template"]["layers"].append({"type": "image", "asset": "logo",
+                                         "box": {"x": 0.3, "y": 0.1, "w": 0.4, "h": 0.2}})
+    upload_logo(page, (200, 0, 0))
+    page.request.put(f"{URL}/a1", data={"body": design, "rev": "r1", "seen": []})
+    page.request.post(f"{URL}/a1/versions", data={"body": design, "why": "download"})
+    changed = json.loads(json.dumps(design))
+    changed["template"]["name"] = "Front desk, later"
+    page.request.put(f"{URL}/a1", data={"body": changed, "rev": "r2", "seen": ["r1"]})
+    upload_logo(page, (0, 0, 200))
+    ready(page)
+    page.wait_for_selector("#shelfDialog[open]")
+    page.click('[aria-label="Versions of Front desk, later"]')
+    row = page.locator("#versionList li").nth(1)
+    row.wait_for()
+    assert "logo was replaced since. The picture shows today's." in row.inner_text()
+    assert "replaced" not in page.locator("#versionList li").nth(0).inner_text()
+    row.get_by_role("button", name="Preview").click()
+    assert "logo was replaced since" in page.inner_text("#versionCaption")
+    page.evaluate(AXE)
+    assert page.evaluate(VIOLATIONS) == []
+    asked = []
+    page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    row.get_by_role("button", name="Restore").click()
+    page.wait_for_function("document.querySelector('#versionStatus').textContent.includes('Not restored')")
+    assert len(asked) == 1 and "logo was replaced since" in asked[0] and "today's" in asked[0]
+    assert list(on_disk()) == ["Front desk, later"]
+    page.once("dialog", lambda d: d.accept())
+    row.get_by_role("button", name="Restore").click()
+    page.wait_for_function("document.querySelector('#versionStatus').textContent.startsWith('Restored')")
+    assert list(on_disk()) == ["Front desk"]
 
 
 AXE = resources.files("axe_playwright_python").joinpath("axe.min.js").read_text()

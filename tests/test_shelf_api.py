@@ -9,6 +9,7 @@ from PIL import Image
 import config
 from utils import shelf
 from utils.asset_home import default_shelf_folder
+from tests.conftest import make_test_image
 from views import shelf_api
 
 URL = "/api/template/shelf"
@@ -200,3 +201,102 @@ def test_the_list_empties_the_trash_only_with_a_steady_clock(client, monkeypatch
     assert len(client.get(URL).get_json()["removed"]) == 1
     monkeypatch.setattr(shelf_api, "_clock_ok", lambda: True)
     assert client.get(URL).get_json()["removed"] == []
+
+
+# ── A version and its pictures (EWOK-185) ──────────────
+
+def upload(client, color, asset_id="logo"):
+    data = {"file": (make_test_image(80, 80, color), f"{asset_id}.png"), "replace": "yes"}
+    answer = client.post("/api/template/assets", data=data, content_type="multipart/form-data")
+    assert answer.status_code in (200, 201), answer.get_json()
+
+
+def with_logo(name="Front desk"):
+    design = body(name)
+    design["template"]["layers"].append({"type": "image", "asset": "logo",
+                                         "box": {"x": 0.3, "y": 0.1, "w": 0.4, "h": 0.2}})
+    return design
+
+
+def kept_with_logo(client):
+    upload(client, (200, 0, 0))
+    client.put(f"{URL}/a1-x", json={"body": with_logo(), "rev": "r1", "seen": []})
+    return client.post(f"{URL}/a1-x/versions", json={"body": with_logo(), "why": "download"}).get_json()["id"]
+
+
+def the_version(client):
+    return client.get(f"{URL}/a1-x/versions").get_json()["versions"][-1]
+
+
+def test_a_version_says_its_logo_was_replaced_and_restore_asks_first(client):
+    vid = kept_with_logo(client)
+    assert the_version(client)["art"] is None
+    upload(client, (0, 0, 200))
+    assert the_version(client)["art"] == {"changed": ["logo"], "missing": [], "unknown": []}
+    asked = client.post(f"{URL}/a1-x/versions/{vid}/restore")
+    assert asked.status_code == 409
+    answer = asked.get_json()
+    assert answer["art"]["changed"] == ["logo"] and "logo" in answer["error"]
+    assert client.get(f"{URL}/a1-x").get_json()["rev"] == "r1"  # nothing written
+    assert client.post(f"{URL}/a1-x/versions/{vid}/restore?art=today").status_code == 200
+
+
+def test_a_version_says_its_logo_is_gone_and_again_when_it_is_back(client):
+    kept_with_logo(client)
+    client.delete("/api/template/assets/logo")
+    assert the_version(client)["art"] == {"changed": [], "missing": ["logo"], "unknown": []}
+    client.post("/api/template/assets/logo/restore")
+    assert the_version(client)["art"] is None  # the same file
+
+
+def test_a_canvas_with_its_own_background_counts_too(client):
+    upload(client, (200, 0, 0), "wide")
+    design = body()
+    design["canvases"] = [{"id": "a", "label": "A", "canvas": {"width": 1290, "height": 2796}, "layers": {}},
+                          {"id": "b", "label": "B", "canvas": {"width": 2048, "height": 2732}, "layers": {},
+                           "background": {"asset": "wide"}}]
+    client.put(f"{URL}/a1-x", json={"body": design, "rev": "r1", "seen": []})
+    client.post(f"{URL}/a1-x/versions", json={"body": design, "why": "download"})
+    upload(client, (0, 0, 200), "wide")
+    assert the_version(client)["art"]["changed"] == ["wide"]
+
+
+@pytest.mark.parametrize("layers", [[3], [{"type": "image"}], [{"type": "image", "asset": ["x"]}],
+                                    [{"type": "image", "asset": "../../etc/passwd"}]])
+def test_a_design_with_odd_layers_is_still_kept_and_listed(client, layers):
+    odd = body()
+    odd["template"]["layers"] = layers
+    assert client.put(f"{URL}/a1-x", json={"body": odd, "rev": "r1", "seen": []}).status_code == 200
+    assert client.post(f"{URL}/a1-x/versions", json={"body": odd, "why": "download"}).status_code == 200
+    assert client.get(f"{URL}/a1-x/versions").status_code == 200
+
+
+# ── Delete forever (EWOK-186) ──────────────────────────
+
+def test_delete_forever_removes_one_removed_template(client):
+    put(client)
+    first = client.delete(f"{URL}/a1-x").get_json()["key"]
+    put(client, tid="b2")
+    second = client.delete(f"{URL}/b2").get_json()["key"]
+    assert client.delete(f"{URL}/removed/{first}").status_code == 200
+    assert [r["key"] for r in client.get(URL).get_json()["removed"]] == [second]
+    again = client.delete(f"{URL}/removed/{first}")
+    assert again.status_code == 404 and again.get_json()["error"]
+
+
+@pytest.mark.parametrize("key", ["../a1-x", "..%2Fa1-x", "..%2F..%2Fa1-x", "%2E%2E%2Fa1-x", "..", "a1-x", "a1-x.5%2F..%2F..%2Fa1-x"])
+def test_delete_forever_with_a_path_for_a_key_deletes_nothing(client, key):
+    put(client)
+    put(client, tid="b2")
+    client.delete(f"{URL}/b2")
+    answer = client.delete(f"{URL}/removed/{key}")
+    assert answer.status_code in (404, 405)
+    listed = client.get(URL).get_json()
+    assert [c["id"] for c in listed["templates"]] == ["a1-x"] and [r["id"] for r in listed["removed"]] == ["b2"]
+
+
+def test_another_site_can_not_delete_forever(client):
+    put(client)
+    key = client.delete(f"{URL}/a1-x").get_json()["key"]
+    assert client.delete(f"{URL}/removed/{key}", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    assert len(client.get(URL).get_json()["removed"]) == 1

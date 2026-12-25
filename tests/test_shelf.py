@@ -264,3 +264,67 @@ def test_stored_files_are_plain_json(folder):
     shelf.save(folder, "a1", body(), "r1", [], T0)
     with open(os.path.join(folder, "a1", "current.json"), encoding="utf-8") as fh:
         assert json.load(fh)["id"] == "a1"
+
+
+# ── A version and its pictures (EWOK-185) ──────────────
+
+def test_a_version_notes_the_digest_of_each_picture_and_says_what_changed(folder):
+    library = {"logo": "d1", "photo": "d2", "crest": "d3"}
+    shelf.save(folder, "a1", body(), "r1", [], T0, art=lambda b: dict(library))
+    vid = shelf.add_version(folder, "a1", body(), "download", T0 + 1, art=lambda b: dict(library))["id"]
+    assert shelf.version(folder, "a1", vid)["assets"] == library
+    same = shelf.versions(folder, "a1", art=lambda b: dict(library))[0]
+    assert same["art"] is None
+    now = {"logo": "d9", "photo": None, "crest": "d3"}
+    [v] = shelf.versions(folder, "a1", art=lambda b: now)
+    assert v["art"] == {"changed": ["logo"], "missing": ["photo"], "unknown": []}
+
+
+def test_a_version_from_before_pictures_were_noted_says_it_does_not_know(folder):
+    shelf.save(folder, "a1", body(), "r1", [], T0)
+    shelf.add_version(folder, "a1", body(), "download", T0 + 1)
+    [v] = shelf.versions(folder, "a1", art=lambda b: {"logo": "d1", "photo": None})
+    assert v["art"] == {"changed": [], "missing": ["photo"], "unknown": ["logo"]}
+
+
+def test_every_kind_of_version_notes_its_pictures(folder):
+    def art(_body):
+        return {"logo": "d1"}
+    shelf.save(folder, "a1", body(), "r1", [], T0, art=art)
+    shelf.save(folder, "a1", body("Later"), "r2", ["r1"], T0 + HOUR, art=art)
+    shelf.add_version(folder, "a1", body("Aside"), "set-aside", T0 + HOUR + 1, art=art)
+    old = shelf.versions(folder, "a1")[-1]["id"]
+    shelf.restore(folder, "a1", old, T0 + HOUR + 2, art=art)
+    kept = [shelf.version(folder, "a1", v["id"]) for v in shelf.versions(folder, "a1")]
+    assert {v["why"]: v["assets"] for v in kept} == {w: {"logo": "d1"} for w in ("before-restore", "set-aside", "hour")}
+
+
+# ── Delete forever (EWOK-186) ──────────────────────────
+
+def test_delete_forever_takes_that_one_key_only(folder):
+    for n, tid in enumerate(("a1", "a1", "b2")):
+        shelf.save(folder, tid, body(f"Design {n}"), "r1", [], T0)
+        shelf.remove(folder, tid, T0 + n)
+    shelf.save(folder, "a1", body("On the shelf"), "r1", [], T0)
+    assert shelf.delete_forever(folder, f"a1.{T0}") is True
+    assert [r["key"] for r in shelf.removed(folder)] == [f"b2.{T0 + 2}", f"a1.{T0 + 1}"]
+    assert shelf.read(folder, "a1")["name"] == "On the shelf"
+    assert shelf.delete_forever(folder, f"a1.{T0}") is False
+
+
+@pytest.mark.parametrize("key", ["../a1", "../a1.5", "a1.5/../../a1", "a1", ".", "..", "", None, "a1.5/", "/tmp"])
+def test_a_key_that_leads_elsewhere_deletes_nothing(folder, key):
+    shelf.save(folder, "a1", body(), "r1", [], T0)
+    shelf.save(folder, "gone", body(), "r1", [], T0)
+    shelf.remove(folder, "gone", T0)
+    before = files(folder)
+    assert shelf.delete_forever(folder, key) is False
+    assert files(folder) == before
+
+
+def test_delete_forever_never_follows_a_link(folder, tmp_path):
+    shelf.save(folder, "a1", body(), "r1", [], T0)
+    os.makedirs(os.path.join(folder, shelf.TRASH))
+    os.symlink(os.path.join(folder, "a1"), os.path.join(folder, shelf.TRASH, "x1.5"))
+    assert shelf.delete_forever(folder, "x1.5") is False
+    assert shelf.read(folder, "a1")
