@@ -2025,6 +2025,23 @@ button.tpl-fleet-fact-link {
   flex-basis: 10rem;
 }
 
+/* Pictures that still say where they were taken. */
+.tpl-places {
+  margin-top: var(--space-md);
+}
+
+.tpl-places[hidden] {
+  display: none;
+}
+
+.tpl-places > i {
+  margin-top: 0.2rem;
+}
+
+.tpl-places .rb-btn {
+  margin-top: var(--space-sm);
+}
+
 /* A logo whole, as in the library above it, not cropped to a phone's shape. */
 #assetTrashList .tpl-download-thumb {
   height: 40px;

@@ -42,6 +42,21 @@ def serve(app):
         server.server_close()
 
 
+@contextlib.contextmanager
+def file_chooser(page):
+    """page.expect_file_chooser() for a chooser that opens on a key press.
+
+    Playwright tells the page to report choosers without waiting for the
+    answer. A key press takes another route, so on a busy page it could get
+    there first: the chooser opened with nobody listening, and the wait ran
+    out (EWOK-197). The evaluate() goes down the same road as the request, so
+    once it answers, the page is listening.
+    """
+    with page.expect_file_chooser() as chooser:
+        page.evaluate("1")
+        yield chooser
+
+
 @pytest.fixture()
 def live_url(app):
     with serve(app) as url:

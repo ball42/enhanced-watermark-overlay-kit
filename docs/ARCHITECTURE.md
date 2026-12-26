@@ -64,6 +64,7 @@ EWOK has no authentication, so it limits who can reach it:
 - File-serving routes use `safe_filepath()` in `views/api.py`: `os.path.basename()` plus a `realpath` containment check.
 - Every `Image.open()` passes an explicit `formats=` list, so a file with a misleading extension is refused rather than decoded by an unexpected plugin. Keep this on any new `Image.open()` call.
 - An iPhone photo (HEIC) is converted by macOS's `sips` (`utils/heic.py`): no shell, a file name EWOK chose, a temp folder, a time limit and a pixel limit checked before unpacking. The result carries no location or other details.
+- A PNG or JPEG loses its GPS position, date, maker's name and comments on the way into the asset library and on the way out in every download (`utils/photo_details.py`), without being decoded or saved again.
 - Uploads and results are deleted an hour after last use. `utils/cleanup.py` runs from a `before_request` hook at most every five minutes.
 
 ## Design decisions

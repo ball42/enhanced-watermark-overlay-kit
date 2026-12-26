@@ -179,10 +179,12 @@ def _counts(body):
     return {"layers": len(body["template"]["layers"]), "canvases": len(body["canvases"] or [])}
 
 
-def art_changes(doc, now):
+def art_changes(doc, now, cleaned=None):
     """What became of a version's pictures: ids that are changed, missing from
     the library, or unknown (kept before digests were noted). None when all
-    are as they were. now: today's digests of the ids its design uses."""
+    are as they were. now: today's digests of the ids its design uses.
+    cleaned: {digest: digest without the photo's details}: the same picture."""
+    cleaned = cleaned or {}
     noted = doc.get("assets") if isinstance(doc.get("assets"), dict) else {}
     out = {"changed": [], "missing": [], "unknown": []}
     for asset_id, digest in now.items():
@@ -190,7 +192,7 @@ def art_changes(doc, now):
             out["missing"].append(asset_id)
         elif asset_id not in noted:
             out["unknown"].append(asset_id)
-        elif noted[asset_id] != digest:
+        elif cleaned.get(noted[asset_id], noted[asset_id]) != cleaned.get(digest, digest):
             out["changed"].append(asset_id)
     return out if any(out.values()) else None
 
@@ -304,7 +306,7 @@ def cards(folder):
     return sorted(out, key=lambda c: c["at"], reverse=True)
 
 
-def versions(folder, tid, art=None):
+def versions(folder, tid, art=None, cleaned=None):
     """A template's versions without their designs, newest first. With art,
     each says what became of its pictures (art_changes)."""
     path = _card_folder(folder, tid)
@@ -314,7 +316,7 @@ def versions(folder, tid, art=None):
         if doc:
             out.append({"id": vid, "at": doc.get("at"), "why": doc.get("why"), "n": doc.get("n"),
                         "file": doc.get("file"), "sha256": doc.get("sha256"), "name": doc.get("name") or "",
-                        "art": art_changes(doc, art(doc["body"])) if art else None,
+                        "art": art_changes(doc, art(doc["body"]), cleaned) if art else None,
                         **_counts(doc["body"])})
     return out
 

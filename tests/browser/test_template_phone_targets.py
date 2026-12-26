@@ -8,6 +8,7 @@ import pytest
 
 import config
 from tests.conftest import make_test_image
+from tests.test_photo_details import keep_as_before, photo
 from utils import shelf
 
 # Controls a person can tap now. A checkbox, radio or file input counts as the
@@ -187,6 +188,16 @@ def deleted_assets(page, tmp_path):
     page.wait_for_selector('[aria-label="Delete logo forever"]')
 
 
+def photos_with_a_place(page, tmp_path):
+    keep_as_before(photo())
+    page.reload()
+    page.wait_for_selector("#assetPlaces", state="attached")
+    page.evaluate("""(text) => {
+      document.documentElement.style.fontSize = text;
+      document.querySelectorAll('details.tpl-section').forEach((d) => { d.open = true; }); }""", page.text_size)
+    page.wait_for_selector("#assetPlaces")
+
+
 def devices_tab(page, tmp_path):
     page.click("#tabDevices")
     page.wait_for_selector("#deviceGrid figure", state="visible")
@@ -293,7 +304,7 @@ def shelf_not_saved(page, tmp_path):
 
 STATES = [as_first_opened, shelf_empty, shelf_cards, shelf_removed, shelf_versions, shelf_not_saved, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
           a_layer("panel"), zoomed_in, on_device, color_blind_view, more_menu, preflight, downloads, downloads_cleared, shelf_of_this_browser,
-          deleted_assets, devices_tab, stress_tab,
+          deleted_assets, photos_with_a_place, devices_tab, stress_tab,
           warnings_and_saved_sample, a_bad_and_a_clear_colour, roles, a_set, a_device_list]
 
 
@@ -306,6 +317,7 @@ def test_every_control_is_easy_to_tap_and_read(page, tmp_path, state, text):
     page.evaluate(f"document.documentElement.style.fontSize = '{text}%'")
     if state is not as_first_opened:
         page.evaluate("document.querySelectorAll('details.tpl-section, .tpl-json-values').forEach((d) => { d.open = true; })")
+    page.text_size = f"{text}%"
     state(page, tmp_path)
     page.wait_for_timeout(400)
     found = {what: list_ for what, list_ in problems(page).items() if list_}

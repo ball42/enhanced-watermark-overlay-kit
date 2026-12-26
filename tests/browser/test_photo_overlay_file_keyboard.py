@@ -3,6 +3,7 @@ opens the file picker on Enter or Space, and says which row it belongs to."""
 
 import pytest
 
+from .conftest import file_chooser
 from .test_photo_live import upload
 
 
@@ -20,9 +21,20 @@ def test_tab_from_delete_reaches_choose_image_and_opens_picker(page, tmp_path, k
     focused = page.evaluate(
         "({cls: document.activeElement.className, name: document.activeElement.getAttribute('aria-label')})")
     assert focused == {"cls": "image-overlay-file", "name": "Image 1 image file"}
-    with page.expect_file_chooser() as chooser:
+    with file_chooser(page) as chooser:
         page.keyboard.press(key)
     assert chooser.value.element.get_attribute("aria-label") == "Image 1 image file"
+
+
+def test_a_busy_page_still_reports_the_chooser(page):
+    """The page is busy as the key is pressed, as when a preview is drawn on
+    a slow runner. Without file_chooser() about one try in four timed out."""
+    page.set_content('<input type="file">')
+    for _ in range(12):
+        page.focus("input")
+        page.evaluate("setTimeout(() => { const t = performance.now(); while (performance.now() - t < 150); }, 0)")
+        with file_chooser(page):
+            page.keyboard.press("Enter")
 
 
 def test_choose_image_name_follows_the_row_after_a_delete(page, tmp_path):
