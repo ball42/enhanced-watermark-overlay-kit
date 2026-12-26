@@ -91,6 +91,7 @@
   let draftId = null; // this tab's draft; null for a new template not edited yet
   let draftRev = null; // what this tab last wrote to it
   let theirs = null; // another tab's newer version of this draft, waiting on Load or Keep mine
+  const ownRevs = new Set(); // every rev this tab wrote or loaded: a stored draft with another is another tab's
 
   // Also the template's folder on the shelf: lower-case letters and digits around one hyphen.
   const newDraftId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8) || '0'}`;
@@ -141,6 +142,7 @@
   const readDraft = (id) => parseDraft(readStored(localStorage, draftKey(id)));
 
   function rememberTab() {
+    if (draftRev) ownRevs.add(draftRev);
     try {
       sessionStorage.setItem(TAB_KEY, JSON.stringify({ id: draftId, rev: draftRev }));
     } catch (err) { /* storage blocked */ }
@@ -349,6 +351,7 @@
   // Put a kept design in the form. False when it could not be shown.
   function showDraft(id, draft) {
     draftId = id;
+    if (draft.rev) ownRevs.add(draft.rev);
     let shown = true;
     try {
       loadTemplate(draft.template, draft.roleLabels, draft.canvases, draft.active);
@@ -1880,9 +1883,7 @@
       el.hidden = el.dataset.kind !== layer.type;
     });
     const box = boxAt(state.selected);
-    $$('[data-box]').forEach((input) => {
-      input.value = box[input.dataset.box];
-    });
+    fillBox(box);
     drawBoxLegend();
     const panel = $(`#propsSection [data-kind="${layer.type}"]`);
     panel.querySelectorAll('[data-prop]').forEach((input) => {
@@ -1893,6 +1894,13 @@
       else if (input.type === 'color') setSwatch(input, value || defaultColor(input));
       else input.value = value === undefined ? (PROP_DEFAULTS[input.dataset.prop] ?? '') : value;
     });
+  }
+
+  function fillBox(box) {
+    $$('[data-box]').forEach((input) => {
+      input.value = box[input.dataset.box];
+    });
+    $('#boxNote').textContent = '';
   }
 
   // Whose box the X, Y, W and H fields edit, redrawn as soon as an edit
@@ -1910,15 +1918,27 @@
 
   function bindProperties() {
     $$('[data-box]').forEach((input) => {
+      const key = input.dataset.box;
       input.addEventListener('input', () => {
         const n = parseFloat(input.value);
         if (Number.isFinite(n)) {
           const i = state.selected;
-          setBox(i, { ...boxAt(i), [input.dataset.box]: n });
+          const held = heldInside(boxAt(i), key, n);
+          setBox(i, { ...boxAt(i), [key]: held.value });
+          // A value too small may be the first digits of one that fits: said on leaving the field.
+          $('#boxNote').textContent = held.value < n ? held.words : '';
           drawBoxLegend();
           drawLayers();
           schedulePreview();
         }
+      });
+      // Leaving the field shows the value in use.
+      input.addEventListener('change', () => {
+        if (!current()) return;
+        const box = boxAt(state.selected);
+        const n = parseFloat(input.value);
+        if (Number.isFinite(n)) $('#boxNote').textContent = heldInside(box, key, n).words;
+        input.value = box[key];
       });
     });
     $$('#propsSection [data-prop]').forEach((input) => {
@@ -1979,6 +1999,22 @@
       w: round(w),
       h: round(h),
     };
+  }
+
+  // A typed X, Y, W or H, held inside the canvas by changing that value only:
+  // a drag may push the layer along, typing never moves what was not typed.
+  // words says what happened, empty when n fits.
+  function heldInside(box, key, n) {
+    const other = { x: 'w', y: 'h', w: 'x', h: 'y' }[key];
+    const least = key === 'w' || key === 'h' ? MIN_SIDE : 0;
+    const most = Math.max(least, Math.floor((1 - box[other]) * 10000 + 1e-6) / 10000);
+    const [name, beside] = [key.toUpperCase(), other.toUpperCase()];
+    if (n > most) {
+      const why = box[other] > 0 ? ` while ${beside} is ${box[other]}` : '';
+      return { value: most, words: `${name} can be at most ${most}${why}, so ${most} is used.` };
+    }
+    if (n < least) return { value: least, words: `${name} can't be less than ${least}, so ${least} is used.` };
+    return { value: n, words: '' };
   }
 
   // Keyboard nudges snap to the center lines only.
@@ -2106,11 +2142,7 @@
   function commitBox(i, box) {
     const linked = activeIndex() && !ownField(i, 'box');
     setBox(i, box);
-    if (i === state.selected) {
-      $$('[data-box]').forEach((input) => {
-        input.value = box[input.dataset.box];
-      });
-    }
+    if (i === state.selected) fillBox(box);
     if (linked) {
       // It just left the first canvas's layout: say so on its row and box.
       drawLayers();
@@ -5335,7 +5367,12 @@
   const SHELF_RETRY = 5000;
   const LINE_MAX = 20;
   const FIRST_REV = 'r0'; // for a draft from before drafts had revs
+  const KEEPALIVE_MAX = 60 * 1024; // bytes; a browser drops a closing page's request past 64 KB
   const shelfMem = {}; // the same as SHELF_KEY, for a browser that keeps nothing
+  // What the disk may hold of this tab's design, as { rev, text }: the save it
+  // confirmed, then the ones sent since. A closing tab sends its changes to these.
+  let onDisk = { id: null, copies: [] };
+  let shelfSending = false; // a save of this tab's design has no answer yet
   let shelfTimer = null;
   let shelfBusy = Promise.resolve(); // one request to the shelf at a time
   let shelfOutcome = null;
@@ -5373,6 +5410,55 @@
       rev: d.rev || FIRST_REV } : null;
   }
 
+  function noteCopy(id, rev, body, isConfirmed) {
+    if (id !== draftId) return;
+    const [first, ...later] = onDisk.id === id && !isConfirmed ? onDisk.copies.filter((c) => c.rev !== rev) : [];
+    onDisk = { id, copies: [...(first ? [first] : []), ...later.slice(-1), { rev, text: JSON.stringify(body) }] };
+  }
+
+  // The steps from one JSON value to another, for shelf.save_changes: set or
+  // drop what is at a path, or put items in a list in place of others.
+  function changesTo(was, now, path = [], out = []) {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const plain = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+    if (same(was, now)) return out;
+    if (Array.isArray(was) && Array.isArray(now)) {
+      const least = Math.min(was.length, now.length);
+      let at = 0;
+      while (at < least && same(was[at], now[at])) at += 1;
+      let end = 0;
+      while (end < least - at && same(was[was.length - 1 - end], now[now.length - 1 - end])) end += 1;
+      const cut = was.length - at - end;
+      const items = now.slice(at, now.length - end);
+      if (cut === items.length) items.forEach((v, i) => changesTo(was[at + i], v, [...path, at + i], out));
+      else out.push({ path, of: was.length, at, cut, put: items });
+    } else if (plain(was) && plain(now)) {
+      Object.keys(was).filter((k) => !Object.hasOwn(now, k)).forEach((k) => out.push({ path: [...path, k], gone: true }));
+      Object.keys(now).forEach((k) => {
+        if (Object.hasOwn(was, k)) changesTo(was[k], now[k], [...path, k], out);
+        else out.push({ path: [...path, k], value: now[k] });
+      });
+    } else {
+      out.push({ path, value: now });
+    }
+    return out;
+  }
+
+  // The save of a closing tab: the whole design while it is small enough,
+  // else only its changes since each copy the disk may hold. The shelf uses
+  // those made from the copy it has, so an older tab never lands on a newer
+  // save. Null when neither fits: the draft is sent at the next page load.
+  function lastSave(id, sent) {
+    const fits = (post) => new Blob([post.body]).size <= KEEPALIVE_MAX;
+    const whole = jsonPost(sent, 'PUT');
+    if (fits(whole)) return whole;
+    const now = JSON.parse(JSON.stringify(sent.body));
+    const from = (onDisk.id === id ? onDisk.copies : [])
+      .map((c) => ({ rev: c.rev, changes: changesTo(JSON.parse(c.text), now) }));
+    const post = jsonPost({ rev: sent.rev, from }, 'PATCH');
+    return from.length && fits(post) ? post : null;
+  }
+
   function unsaved(id) {
     const d = shelfDesign(id);
     const e = shelfEntry(id);
@@ -5389,23 +5475,35 @@
     const entry = shelfEntry(id);
     if (entry.rev === rev) return 'saved';
     if (entry.refused === rev) return 'refused';
+    // Another tab moved this design on and its news is not here yet: its revs
+    // are in the shared line, so this tab's design would pass for a newer one.
+    const kept = id === draftId ? readDraft(id) : null;
+    if (kept && kept.rev && kept.rev !== rev && !ownRevs.has(kept.rev) && !sameDesign(kept, body)) {
+      theirs = kept;
+      showConflict(false);
+      return 'conflict';
+    }
     noteShelf(id, (e) => ({ ...e, line: [...e.line.filter((r) => r !== rev), rev].slice(-LINE_MAX) }));
     const listed = readDraftList().find((x) => x.id === id);
+    const sent = { body, rev, seen: entry.line, at: listed ? listed.at : null };
+    const post = keepalive ? lastSave(id, sent) : jsonPost(sent, 'PUT');
+    if (!post) return 'offline';
+    noteCopy(id, rev, body, false);
     let resp;
     let answer;
     try {
-      resp = await fetch(cardUrl(id), { ...jsonPost({ body, rev, seen: entry.line, at: listed ? listed.at : null }, 'PUT'),
-        keepalive });
+      resp = await fetch(cardUrl(id), { ...post, keepalive });
       answer = await readJson(resp);
     } catch (err) {
       return 'offline';
     }
     if (resp.ok) {
       noteShelf(id, (e) => ({ rev, line: e.line }));
+      noteCopy(id, rev, body, true);
       return 'saved';
     }
     if (resp.status === 409 && answer.current) return shelfConflict(id, answer.current);
-    if ([400, 404, 413].includes(resp.status)) {
+    if (post.method === 'PUT' && [400, 404, 413].includes(resp.status)) { // changes alone may be refused where the whole is not
       noteShelf(id, (e) => ({ ...e, refused: rev }));
       return 'refused';
     }
@@ -5491,6 +5589,7 @@
     const e = shelfEntry(draftId);
     const rev = draftRev || FIRST_REV;
     if (e.rev === rev || e.refused === rev) {
+      if (e.rev === rev) noteCopy(draftId, rev, draftBody(), true);
       sayShelfState(e.rev === rev ? 'saved' : 'refused');
       return;
     }
@@ -5505,7 +5604,8 @@
     const id = draftId;
     shelfBusy = shelfBusy.then(async () => {
       if (!id) return;
-      const outcome = await pushShelf(id);
+      shelfSending = true;
+      const outcome = await pushShelf(id).finally(() => { shelfSending = false; });
       if (id !== draftId) return;
       if (outcome === 'saved' && unsaved(id)) return; // edited meanwhile: its own save is queued
       sayShelfState(outcome);
@@ -6147,10 +6247,11 @@
       dialog.close('opened');
       $('#newTemplate').click();
     });
-    // A tab closed inside SHELF_DELAY of its last edit: send it on the way out.
+    // A tab closed inside SHELF_DELAY of its last edit, or before the answer
+    // to a save that closing cuts off: send it on the way out.
     // The draft holds it either way, and the next page load sends what is not confirmed.
     window.addEventListener('pagehide', () => {
-      if (shelfTimer && draftId && shelfOutcome !== 'offline') pushShelf(draftId, true);
+      if ((shelfTimer || shelfSending) && draftId && shelfOutcome !== 'offline') pushShelf(draftId, true);
     });
   }
 

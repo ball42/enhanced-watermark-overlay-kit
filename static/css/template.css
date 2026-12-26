@@ -85,6 +85,15 @@
   margin-bottom: var(--space-sm);
 }
 
+.tpl-box-note {
+  margin-top: var(--space-xs);
+  color: var(--color-text);
+}
+
+.tpl-box-note:empty {
+  margin: 0;
+}
+
 .tpl-error {
   color: var(--color-error);
   font-weight: 600;

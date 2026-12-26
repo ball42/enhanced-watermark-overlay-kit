@@ -328,3 +328,66 @@ def test_delete_forever_never_follows_a_link(folder, tmp_path):
     os.symlink(os.path.join(folder, "a1"), os.path.join(folder, shelf.TRASH, "x1.5"))
     assert shelf.delete_forever(folder, "x1.5") is False
     assert shelf.read(folder, "a1")
+
+
+# ── Changes only: what a closing tab sends of a large design ──
+
+def test_changes_make_the_same_design_as_a_whole_save(folder):
+    was = body(layers=3)
+    shelf.save(folder, "a1-x", was, "r1", [], T0)
+    changes = [{"path": ["template", "name"], "value": "Lobby"},
+               {"path": ["template", "layers", 1, "box", "x"], "value": 0.2},
+               {"path": ["template", "layers"], "of": 3, "at": 2, "cut": 1, "put": [{"type": "panel"}, {"type": "qr"}]},
+               {"path": ["roleLabels", "nurse"], "value": "Nurse"},
+               {"path": ["template", "background"], "gone": True}]
+    out = shelf.save_changes(folder, "a1-x", "r2", [{"rev": "r1", "changes": changes}], T0 + 1)
+    assert out["rev"] == "r2" and not out["same"]
+    doc = shelf.read(folder, "a1-x")
+    want = json.loads(json.dumps(was))
+    want["template"]["name"] = "Lobby"
+    want["template"]["layers"][1]["box"]["x"] = 0.2
+    want["template"]["layers"][2:] = [{"type": "panel"}, {"type": "qr"}]
+    want["roleLabels"] = {"nurse": "Nurse"}
+    del want["template"]["background"]
+    assert doc["body"] == want and doc["name"] == "Lobby" and doc["at"] == T0 + 1
+
+
+def test_changes_are_applied_only_to_the_save_they_were_made_from(folder):
+    shelf.save(folder, "a1-x", body(), "r1", [], T0)
+    shelf.save(folder, "a1-x", body("Newer"), "r2", ["r1"], T0 + 1)
+    rename = [{"path": ["template", "name"], "value": "Older tab"}]
+    with pytest.raises(shelf.Conflict):
+        shelf.save_changes(folder, "a1-x", "r3", [{"rev": "r1", "changes": rename}], T0 + 2)
+    assert shelf.read(folder, "a1-x")["name"] == "Newer"
+    # with one list for each save the disk may hold, the matching one is used
+    shelf.save_changes(folder, "a1-x", "r3", [{"rev": "r1", "changes": []}, {"rev": "r2", "changes": rename}], T0 + 3)
+    assert shelf.read(folder, "a1-x")["name"] == "Older tab"
+
+
+def test_changes_for_a_card_that_is_gone_do_not_bring_it_back(folder):
+    assert shelf.save_changes(folder, "a1-x", "r2", [{"rev": "r1", "changes": []}], T0) is None
+    assert not os.path.exists(os.path.join(folder, "a1-x"))
+
+
+def test_changes_already_on_disk_are_not_applied_twice(folder):
+    shelf.save(folder, "a1-x", body(), "r2", [], T0)
+    out = shelf.save_changes(folder, "a1-x", "r2", [{"rev": "r1", "changes": []}], T0 + 1)
+    assert out["same"] and shelf.read(folder, "a1-x")["at"] == T0
+
+
+@pytest.mark.parametrize("changes", [
+    "x", [None], [{}], [{"path": []}], [{"path": [], "value": 1}], [{"path": ["template"], "value": 1}],
+    [{"path": ["nope", "name"], "value": 1}], [{"path": ["template", "nope"], "gone": True}],
+    [{"path": ["template", "layers", 9, "text"], "value": "x"}],
+    [{"path": ["template", "layers"], "of": 2, "at": 0, "cut": 0, "put": []}],
+    [{"path": ["template", "layers"], "of": 1, "at": -1, "cut": 0, "put": []}],
+    [{"path": ["template", "layers"], "of": 1, "at": 0, "cut": 2, "put": []}],
+    [{"path": ["template", "layers"], "of": 1, "at": "0", "cut": 0, "put": []}],
+    [{"path": ["template", "name"], "of": 1, "at": 0, "cut": 0, "put": []}],
+])
+def test_changes_that_do_not_fit_are_refused_and_nothing_is_written(folder, changes):
+    shelf.save(folder, "a1-x", body(), "r1", [], T0)
+    before = files(folder), shelf.read(folder, "a1-x")
+    with pytest.raises(shelf.Refused):
+        shelf.save_changes(folder, "a1-x", "r2", [{"rev": "r1", "changes": changes}], T0 + 1)
+    assert (files(folder), shelf.read(folder, "a1-x")) == before
