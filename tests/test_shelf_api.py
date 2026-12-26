@@ -300,3 +300,23 @@ def test_another_site_can_not_delete_forever(client):
     key = client.delete(f"{URL}/a1-x").get_json()["key"]
     assert client.delete(f"{URL}/removed/{key}", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
     assert len(client.get(URL).get_json()["removed"]) == 1
+
+
+def test_changes_alone_are_saved_over_the_save_they_came_from(client):
+    put(client)
+    rename = [{"path": ["template", "name"], "value": "Lobby"}]
+    sent = client.patch(f"{URL}/a1-x", json={"rev": "r2", "from": [{"rev": "r1", "changes": rename}]})
+    assert sent.status_code == 200 and sent.get_json()["rev"] == "r2"
+    assert client.get(f"{URL}/a1-x").get_json()["name"] == "Lobby"
+    late = client.patch(f"{URL}/a1-x", json={"rev": "r3", "from": [{"rev": "r1", "changes": rename}]})
+    assert late.status_code == 409 and late.get_json()["current"]["rev"] == "r2"
+
+
+def test_changes_that_can_not_be_used_say_so(client):
+    put(client)
+    assert client.patch(f"{URL}/nobody", json={"rev": "r2", "from": []}).status_code == 404
+    assert client.patch(f"{URL}/a1-x", json=[]).status_code == 400
+    assert client.patch(f"{URL}/a1-x", json={"rev": "r2", "from": "x"}).status_code == 400
+    assert client.patch(f"{URL}/a1-x", json={"rev": "../r2", "from": []}).status_code == 400
+    assert client.patch(f"{URL}/a1-x", json={"rev": "r2", "from": []},
+                        headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403

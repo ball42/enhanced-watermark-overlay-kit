@@ -223,6 +223,11 @@ def a_bad_and_a_clear_colour(page, tmp_path):
     page.fill("#propColorHex", "#FFFFFF80")
 
 
+def a_box_held_inside(page, tmp_path):
+    page.fill("[data-box=x]", "0.95")
+    assert "at most" in page.inner_text("#boxNote")
+
+
 def roles(page, tmp_path):
     page.check("#rolesOn")
 
@@ -305,7 +310,7 @@ def shelf_not_saved(page, tmp_path):
 STATES = [as_first_opened, shelf_empty, shelf_cards, shelf_removed, shelf_versions, shelf_not_saved, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
           a_layer("panel"), zoomed_in, on_device, color_blind_view, more_menu, preflight, downloads, downloads_cleared, shelf_of_this_browser,
           deleted_assets, photos_with_a_place, devices_tab, stress_tab,
-          warnings_and_saved_sample, a_bad_and_a_clear_colour, roles, a_set, a_device_list]
+          warnings_and_saved_sample, a_bad_and_a_clear_colour, a_box_held_inside, roles, a_set, a_device_list]
 
 
 @pytest.mark.parametrize("text", [100, 200], ids=["text100", "text200"])

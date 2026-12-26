@@ -284,6 +284,62 @@ def save(folder, tid, body, rev, seen, now, at=None, art=None):
         return {"rev": rev, "at": now, "created": False, "same": False, "version": version}
 
 
+def _apply(body, changes):
+    """Make a list of changes to body, in order. Each has a path (keys and
+    list positions) and one of: value (set it), gone (drop the key), or put
+    (at a place in a list of `of` items, in place of `cut` of them).
+    Raises Refused when one does not fit."""
+    try:
+        for change in changes:
+            spot = body
+            path = change["path"]
+            if "put" in change:
+                for step in path:
+                    spot = spot[step]
+                at, cut, items = change["at"], change["cut"], change["put"]
+                if not isinstance(spot, list) or not isinstance(items, list) or len(spot) != change["of"] \
+                        or at < 0 or cut < 0 or at + cut > len(spot):
+                    raise Refused("Those changes don't fit the design on the shelf.")
+                spot[at:at + cut] = items
+                continue
+            for step in path[:-1]:
+                spot = spot[step]
+            if change.get("gone"):
+                del spot[path[-1]]
+            else:
+                spot[path[-1]] = change["value"]
+    except (KeyError, IndexError, TypeError, AttributeError) as err:
+        raise Refused("Those changes don't fit the design on the shelf.") from err
+    return body
+
+
+def save_changes(folder, tid, rev, sources, now, art=None):
+    """Keep a design sent as changes only: what a closing tab sends when the
+    whole design is past what a browser lets it send.
+
+    sources: [{rev, changes}], one for each save the sender thinks the disk
+    may hold. Only the one made from the copy on disk is used; with none,
+    Conflict is raised and nothing is written. None when the card is gone:
+    changes never bring one back. Otherwise the same answer as save().
+    """
+    path = _card_folder(folder, tid)
+    if not path or not valid_id(rev):
+        raise Refused("That is not a template id.")
+    if not isinstance(sources, list):
+        raise Refused("Send the changes, each with the rev they were made from.")
+    with LOCK:
+        current = _read_in(path)
+        if current is None:
+            return None
+        if current["rev"] == rev:
+            return {"rev": rev, "at": current["at"], "created": False, "same": True, "version": None}
+        ours = [s for s in sources if isinstance(s, dict) and s.get("rev") == current["rev"]]
+        if not ours:
+            raise Conflict(current)
+        body = _apply(current["body"], ours[0].get("changes"))  # save() reads the copy on disk again
+        return save(folder, tid, body, rev, [current["rev"]], now, art=art)
+
+
 def cards(folder):
     """Every template on the shelf, the last edited first."""
     out = []

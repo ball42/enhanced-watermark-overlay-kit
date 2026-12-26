@@ -117,8 +117,27 @@ def save(tid):
     except shelf.Refused as err:
         return jsonify({"error": str(err)}), 400
     except shelf.Conflict as err:
-        return jsonify({"error": "This template was changed in another tab or browser since this one opened it.",
-                        "current": _public(err.current)}), 409
+        return _changed_elsewhere(err)
+
+
+@shelf_bp.route("/<tid>", methods=["PATCH"])
+def save_changes(tid):
+    """The last save of a closing tab whose design is too large to send whole."""
+    sent = _json_body()
+    if not isinstance(sent, dict):
+        return jsonify({"error": "Send JSON with a rev and the changes since the saves they were made from."}), 400
+    try:
+        kept = shelf.save_changes(_folder(), tid, sent.get("rev"), sent.get("from"), _now(), art=_art())
+    except shelf.Refused as err:
+        return jsonify({"error": str(err)}), 400
+    except shelf.Conflict as err:
+        return _changed_elsewhere(err)
+    return jsonify(kept) if kept else _gone()
+
+
+def _changed_elsewhere(err):
+    return jsonify({"error": "This template was changed in another tab or browser since this one opened it.",
+                    "current": _public(err.current)}), 409
 
 
 @shelf_bp.route("/<tid>", methods=["DELETE"])
