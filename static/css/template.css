@@ -2548,6 +2548,10 @@ button.tpl-fleet-fact-link {
   font-size: 0.875rem;
 }
 
+.tpl-cvd-bar {
+  margin-top: var(--space-sm);
+}
+
 .tpl-cvd-note {
   margin: 0 0 var(--space-sm);
   padding-left: var(--space-sm);

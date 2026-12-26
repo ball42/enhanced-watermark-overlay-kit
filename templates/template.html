@@ -473,17 +473,6 @@
                         </div>
                         <p class="tpl-zoom-note" id="zoomNote"></p>
                     </div>
-                    <div class="tpl-viewbar">
-                        <span class="tpl-viewbar-label" id="cvdLabel">Red-green color-blind view</span>
-                        <div class="tpl-segment" role="group" aria-labelledby="cvdLabel">
-                            <button type="button" data-cvd-pick="off" aria-pressed="true">Off</button>
-                            {% for id, kind in color_blind_kinds.items() %}
-                            <button type="button" data-cvd-pick="{{ id }}" data-name="{{ kind.name }}" data-about="{{ kind.about }}" aria-pressed="false">{{ kind.short }}</button>
-                            {% endfor %}
-                        </div>
-                    </div>
-                    <!-- Written only when the view is switched, never by a render. -->
-                    <p class="tpl-cvd-note" id="cvdNote" role="status" hidden></p>
                     <!-- The published simulation (utils/color_vision.py), laid over the preview by template.css. -->
                     <svg class="tpl-cvd-filters" width="0" height="0" aria-hidden="true" focusable="false">
                         {% for id, kind in color_blind_kinds.items() %}
@@ -530,6 +519,18 @@
                         </figure>
                     </div>
                     <p class="tpl-hint tpl-view-hint" id="viewHint" hidden></p>
+                    <!-- Under the picture: a row above it would make the picture smaller. -->
+                    <div class="tpl-viewbar tpl-cvd-bar">
+                        <span class="tpl-viewbar-label" id="cvdLabel">Red-green color-blind view</span>
+                        <div class="tpl-segment" role="group" aria-labelledby="cvdLabel">
+                            <button type="button" data-cvd-pick="off" aria-pressed="true">Off</button>
+                            {% for id, kind in color_blind_kinds.items() %}
+                            <button type="button" data-cvd-pick="{{ id }}" data-name="{{ kind.name }}" data-about="{{ kind.about }}" aria-pressed="false">{{ kind.short }}</button>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    <!-- Written only when the view is switched, never by a render. -->
+                    <p class="tpl-cvd-note" id="cvdNote" role="status" hidden></p>
                     <div class="tpl-set-foot" id="setFoot" hidden>
                         <p class="tpl-set-summary" id="setSummary"></p>
                         <button type="button" class="rb-btn rb-btn--outline ewok-btn--neutral" id="downloadSet"><i class="fas fa-file-archive" aria-hidden="true"></i> <span id="downloadSetText">Download set</span></button>

@@ -18,14 +18,14 @@ def design(text="{{device_name}}"):
         "background": {"color": "#C62828"},
         "layers": [{"type": "text", "text": text, "box": {"x": 0.1, "y": 0.8, "w": 0.8, "h": 0.05},
                     "size": 0.028, "color": "#FFFFFF"}],
-        "roles": {"variants": {"nurse": {"background": {"color": "#C62828"}, "values": {"title": "Nurses"}},
+        "roles": {"variants": {"nursestation": {"background": {"color": "#C62828"}, "values": {"title": "Nurses"}},
                                "lobby": {"background": {"color": "#2E7D32"}, "values": {"title": "Lobby"}}},
                   "empty": {}, "default": {}},
     }
 
 
 def open_designer(page, tpl=None):
-    draft = json.dumps({"template": tpl or design(), "roleLabels": {"nurse": "Nurse Station", "lobby": "Lobby"}})
+    draft = json.dumps({"template": tpl or design(), "roleLabels": {"nursestation": "Nurse Station", "lobby": "Lobby"}})
     page.add_init_script("if (!localStorage.getItem('ewok-drafts')) "
                          f"localStorage.setItem('ewok-template-draft', {json.dumps(draft)});")
     page.goto("/template")
