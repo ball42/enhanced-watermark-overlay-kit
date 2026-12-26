@@ -34,7 +34,7 @@ from wallrender.render import (LARGE_TEXT, MIN_FONT_PX, READABLE_MIN, _box_px, _
 from wallrender.roles import resolve
 from wallrender.variables import substitute
 from wallrender.schema import ASSET_ID, MAX_PIXELS, MAX_SIDE, newer_than
-from utils import heic
+from utils import color_vision, heic
 from utils.pillow_target import pillow_check
 
 template_bp = Blueprint("template_api", __name__, url_prefix="/api/template")
@@ -264,6 +264,9 @@ def preview():
     newer = newer_than(template, config.WALLRENDER_TARGET)
     renders[0]["warnings"] = newer + renders[0]["warnings"]
     renders[0]["kinds"] = ["target"] * len(newer) + renders[0]["kinds"]
+    alike = color_vision.role_warnings(template, values)
+    renders[0]["warnings"] += alike
+    renders[0]["kinds"] += ["role"] * len(alike)
     # For the JAWA preflight: whether the release JAWA runs renders this template.
     target = ".".join(config.WALLRENDER_TARGET.split(".")[:2])
     # And whether EWOK measures text with the Pillow JAWA renders with.

@@ -873,6 +873,15 @@
       appendWarning(li, w);
       const fixFrom = fix || (!target && !blocked ? sampleFix() : null);
       if (fixFrom) li.append(...contrastFixButtons(w, fixFrom));
+      const alike = cvdNamed(w);
+      if (alike) {
+        const box = el('span', 'tpl-warn-fixes');
+        box.append(fixButton('fa-eye', 'See it that way', () => {
+          setCvd(alike.dataset.cvdPick);
+          $('.tpl-segment [data-cvd-pick]').scrollIntoView({ block: 'nearest' });
+        }));
+        li.append(box);
+      }
       ul.append(li);
     });
   }
@@ -880,6 +889,8 @@
   // wallrender counts layers from 0; this page numbers them from 1.
   // Each "layer N" becomes a button that selects that layer's box.
   function appendWarning(li, w) {
+    // Two roles that look alike: named as typed, as on their cards.
+    if (/^roles '/.test(w)) w = w.replace(/'([a-z0-9_-]+)'/g, (m, key) => `'${state.roleLabels[key] || key}'`);
     let at = 0;
     w.replace(/\blayer (\d+)/g, (m, n, offset) => {
       li.append(w.slice(at, offset));
@@ -2867,8 +2878,25 @@
     setZoom(ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, at))]);
   }
 
+  // The red-green colour-blind view: a filter over the preview's pictures
+  // (template.css), so nothing renders again. Like the zoom, it is only how
+  // this page shows the wallpaper: never in the template, a draft or a download.
+  function setCvd(kind) {
+    $('#templateEditor').dataset.cvd = kind;
+    $$('[data-cvd-pick]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cvdPick === kind)));
+    const { name, about } = $(`[data-cvd-pick="${kind}"]`).dataset;
+    const note = $('#cvdNote');
+    note.hidden = !name;
+    note.textContent = name ? `About how it looks with ${name} (${about}), by the simulation of Machado and others, 2009. Most people with red-green color blindness see a little more than this. The template and its downloads keep their true colors.` : '';
+  }
+
+  // The kind a "look alike" warning names, for its "See it that way" button.
+  const cvdNamed = (w) => (/red-green color blindness/.test(w)
+    ? $$('[data-cvd-pick][data-name]').find((b) => w.includes(b.dataset.name)) : null);
+
   function bindView() {
     const box = $('#stageView');
+    $$('[data-cvd-pick]').forEach((b) => b.addEventListener('click', () => setCvd(b.dataset.cvdPick)));
     $$('[data-zoom]').forEach((b) => {
       b.addEventListener('click', () => setZoom(b.dataset.zoom));
       b.addEventListener('keydown', zoomKey);

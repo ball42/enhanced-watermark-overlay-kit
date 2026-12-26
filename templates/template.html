@@ -473,6 +473,23 @@
                         </div>
                         <p class="tpl-zoom-note" id="zoomNote"></p>
                     </div>
+                    <div class="tpl-viewbar">
+                        <span class="tpl-viewbar-label" id="cvdLabel">Red-green color-blind view</span>
+                        <div class="tpl-segment" role="group" aria-labelledby="cvdLabel">
+                            <button type="button" data-cvd-pick="off" aria-pressed="true">Off</button>
+                            {% for id, kind in color_blind_kinds.items() %}
+                            <button type="button" data-cvd-pick="{{ id }}" data-name="{{ kind.name }}" data-about="{{ kind.about }}" aria-pressed="false">{{ kind.short }}</button>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    <!-- Written only when the view is switched, never by a render. -->
+                    <p class="tpl-cvd-note" id="cvdNote" role="status" hidden></p>
+                    <!-- The published simulation (utils/color_vision.py), laid over the preview by template.css. -->
+                    <svg class="tpl-cvd-filters" width="0" height="0" aria-hidden="true" focusable="false">
+                        {% for id, kind in color_blind_kinds.items() %}
+                        <filter id="cvd-{{ id }}" x="0" y="0" width="100%" height="100%" color-interpolation-filters="linearRGB"><feColorMatrix type="matrix" values="{% for row in kind.matrix %}{{ row | join(' ') }} 0 0 {% endfor %}0 0 0 1 0"/></filter>
+                        {% endfor %}
+                    </svg>
                     <div class="tpl-row tpl-mock-picks" id="mockPicks" hidden>
                         <div class="control-group">
                             <label class="visually-hidden" for="mockDevice">Device</label>

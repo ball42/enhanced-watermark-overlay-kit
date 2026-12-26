@@ -131,6 +131,10 @@ def on_device(page, tmp_path):
     page.select_option("#mockDevice", "ipad-11")
 
 
+def color_blind_view(page, tmp_path):
+    page.click('[data-cvd-pick="deutan"]')
+
+
 def more_menu(page, tmp_path):
     page.click("#moreActions > summary")
 
@@ -288,7 +292,7 @@ def shelf_not_saved(page, tmp_path):
 
 
 STATES = [as_first_opened, shelf_empty, shelf_cards, shelf_removed, shelf_versions, shelf_not_saved, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
-          a_layer("panel"), zoomed_in, on_device, more_menu, preflight, downloads, downloads_cleared, shelf_of_this_browser,
+          a_layer("panel"), zoomed_in, on_device, color_blind_view, more_menu, preflight, downloads, downloads_cleared, shelf_of_this_browser,
           deleted_assets, devices_tab, stress_tab,
           warnings_and_saved_sample, a_bad_and_a_clear_colour, roles, a_set, a_device_list]
 
