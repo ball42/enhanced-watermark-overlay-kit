@@ -63,6 +63,7 @@ EWOK has no authentication, so it limits who can reach it:
 - It binds to `127.0.0.1`. A `before_request` hook (`local_only`) refuses any request whose Host header is not `127.0.0.1`, `localhost` or `[::1]` (DNS rebinding), and refuses write requests whose `Sec-Fetch-Site` header says they came from another site.
 - File-serving routes use `safe_filepath()` in `views/api.py`: `os.path.basename()` plus a `realpath` containment check.
 - Every `Image.open()` passes an explicit `formats=` list, so a file with a misleading extension is refused rather than decoded by an unexpected plugin. Keep this on any new `Image.open()` call.
+- An iPhone photo (HEIC) is converted by macOS's `sips` (`utils/heic.py`): no shell, a file name EWOK chose, a temp folder, a time limit and a pixel limit checked before unpacking. The result carries no location or other details.
 - Uploads and results are deleted an hour after last use. `utils/cleanup.py` runs from a `before_request` hook at most every five minutes.
 
 ## Design decisions

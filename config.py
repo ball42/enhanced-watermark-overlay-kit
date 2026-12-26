@@ -28,7 +28,8 @@ LEGACY_ASSETS_FOLDER = os.path.join(BASE_DIR, 'template_assets')
 # (utils/shelf.py). Beside the library, outside the checkout, for the same
 # reason; EWOK_SHELF_DIR overrides.
 TEMPLATE_SHELF_FOLDER = default_shelf_folder()
-ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'}
+# A .heic (an iPhone photo) is converted to a JPEG first (utils/heic.py).
+ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'heic', 'heif'}
 # Pillow decoders the photo editor may use: a file is decoded by its content,
 # not its name, so a PSD named .png must not reach the PSD plugin.
 PHOTO_FORMATS = ('PNG', 'JPEG', 'GIF', 'BMP', 'WEBP')

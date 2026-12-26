@@ -34,6 +34,7 @@ from wallrender.render import (LARGE_TEXT, MIN_FONT_PX, READABLE_MIN, _box_px, _
 from wallrender.roles import resolve
 from wallrender.variables import substitute
 from wallrender.schema import ASSET_ID, MAX_PIXELS, MAX_SIDE, newer_than
+from utils import heic
 from utils.pillow_target import pillow_check
 
 template_bp = Blueprint("template_api", __name__, url_prefix="/api/template")
@@ -750,7 +751,13 @@ def upload_asset():
     if not ASSET_ID.fullmatch(asset_id):
         return jsonify({"error": "Asset ids use lowercase letters, digits, - and _ "
                                  "(at most 64)."}), 400
-    stored, error = _store_asset(asset_id, upload.read())
+    data = upload.read()
+    if heic.is_heic(data):  # an iPhone photo: kept as a JPEG, which wallrender reads
+        try:
+            data, _ = heic.convert(data)
+        except heic.HeicError as err:
+            return jsonify({"error": str(err)}), 400
+    stored, error = _store_asset(asset_id, data)
     if error:
         return jsonify({"error": error}), 400
     return jsonify(stored), 201

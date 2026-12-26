@@ -797,7 +797,7 @@
         <div class="image-upload-group">
           <label class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral image-upload-btn">
             <i class="fas fa-upload" aria-hidden="true"></i> Choose Image
-            <input type="file" class="image-overlay-file" data-name="image file" accept="image/*">
+            <input type="file" class="image-overlay-file" data-name="image file" accept="image/*,.heic,.heif">
           </label>
           <span class="image-overlay-filename">No file chosen</span>
           <input type="hidden" class="image-overlay-uploaded-name">

@@ -28,7 +28,7 @@ Both modes preview through `wallrender/`, or Pillow for the photo editor. `wallr
 - **On a phone** — while a field is edited, a strip at the top of the screen shows the wallpaper, the layer being edited close up, and any warnings. Tap it for the full preview.
 - **Devices** — safe-area guides for the clock, controls and dock, and a grid that shows how each iPhone and iPad crops the canvas. The checked devices follow the canvas preset until you change them.
 - **Role variants** — one template with a background and wording per device role, read from a Jamf extension attribute.
-- **Asset library** — PNG and JPEG images that backgrounds and image layers use. A deleted or replaced one waits 30 days under Recently deleted, which says the day it goes for good, with Restore and Delete forever.
+- **Asset library** — PNG and JPEG images that backgrounds and image layers use. Choose a file, or drop one anywhere on the page. On a Mac an iPhone photo (HEIC) works too: it is kept as an upright JPEG without its location or other details. A deleted or replaced one waits 30 days under Recently deleted, which says the day it goes for good, with Restore and Delete forever.
 - **Ready for JAWA?** — hovering Download for JAWA, or its ▾ button, shows a preflight: whether JAWA's wallrender renders it, how many of your devices fit, the sample render's warnings by kind, and whether the assets are there, each with the way to it. When all pass, the button reads "Ready: Download for JAWA".
 - **Export** — a `.brander.json` package for JAWA's template store, or a `.zip` bundle for Brander's assets folder. Both open again in EWOK. After a package download the top bar says its sha256, the one JAWA's store shows for the upload, and More › Downloads lists the last 20 with a thumbnail.
 - **iPhone and iPad from one design** — under Layers, **Add canvas** turns the template into a set and lays out an iPad canvas from the iPhone one. Preview shows both canvases side by side, the one being edited outlined ("✎ Editing · iPad (square)"); click a frame or its tab to edit the other. Words, colors and QR data are shared, so a change is made once and both frames update. A box dragged on the iPad gets an iPad position of its own (its row says "◆ iPad position", with **Relink** to put it back on the iPhone layout); the rest stay "Linked". The draft keeps the set, and **Download set** gives one `.zip` with a template per device type and the set itself, which Open takes back. From the command line, `wallrender set add`, `set preview` and `set export` do the same; see wallrender's README.
@@ -38,7 +38,7 @@ Both modes preview through `wallrender/`, or Pillow for the photo editor. `wallr
 
 ## Photo editor (`/`)
 
-- **Image upload** — JPG, PNG, GIF, BMP or WebP (16 MB at most), with drag and drop.
+- **Image upload** — JPG, PNG, GIF, BMP or WebP (16 MB at most), with drag and drop. On a Mac, iPhone photos (HEIC) too: macOS's `sips` converts them on the way in, and their location and other details are left out. Elsewhere EWOK says to save the photo as a JPEG first.
 - **Adjustments** — opacity, saturation, brightness, contrast, blur or sharpen, rotation and resize.
 - **Text overlays** — several overlays with position, size, color and effects (shadow, outline, glow). Click the preview to place one.
 - **Image overlays and watermarks** — corner or center positions, with adjustable opacity. A watermark is sized as a share of the image width, so one setting looks the same on a phone wallpaper and a 6K display.
@@ -100,6 +100,7 @@ views/
   template_api.py       # Template designer API: preview, asset library, export, import
 utils/
   image_processing.py   # Photo editor: resize, overlays, backgrounds, watermarks (Pillow)
+  heic.py               # iPhone photos (HEIC) to JPEG with macOS's sips
   cleanup.py            # Removes uploads and results an hour after their last use
 templates/
   index.html            # Photo editor page
@@ -140,7 +141,7 @@ Template designer:
 | `POST` | `/api/template/preview-batch` | Render a template for up to 200 devices (rows of a CSV loaded in the browser); returns a 240 px thumbnail and the warnings for each, and keeps nothing; optional `first` numbers unnamed devices when the page sends a long list in chunks |
 | `GET` | `/api/template/assets` | List the asset library |
 | `GET` | `/api/template/assets.zip` | Download every asset in the library as one `.zip` (not the trash or thumbnails) |
-| `POST` | `/api/template/assets` | Add a PNG or JPEG to the asset library |
+| `POST` | `/api/template/assets` | Add a PNG or JPEG to the asset library (on a Mac, a HEIC too, kept as a JPEG) |
 | `GET` | `/api/template/assets/<asset_id>` | Serve one asset |
 | `GET` | `/api/template/assets/<asset_id>/thumb` | A thumbnail of one asset, at most 96 px on its longest side, for the library list (made once, kept in the library's `.thumbs/`) |
 | `DELETE` | `/api/template/assets/<asset_id>` | Delete one asset (it waits 30 days in the library's `.trash/`) |
@@ -165,7 +166,7 @@ Template designer:
 | Temp folder | `temp/` |
 | Template asset library | `~/Library/Application Support/EWOK/template_assets` on a Mac, `$XDG_DATA_HOME/EWOK/template_assets` (or `~/.local/share/...`) on Linux; `EWOK_ASSETS_DIR` overrides |
 | Max file size | 16 MB; Open takes a `.zip` or package up to 64 MB, and Download .zip refuses, naming the largest asset, a bundle Open would not take back |
-| Photo formats | PNG, JPG, JPEG, GIF, BMP, WebP |
+| Photo formats | PNG, JPG, JPEG, GIF, BMP, WebP; HEIC on a Mac |
 | SECRET_KEY | `$SECRET_KEY` env var (random fallback) |
 
 ## Technology stack

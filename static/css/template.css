@@ -164,6 +164,12 @@
   font-family: var(--font-mono);
 }
 
+/* A file held over the page: this is where it goes. */
+#assetsSection.is-dropping {
+  outline: 3px dashed var(--color-primary);
+  outline-offset: 2px;
+}
+
 .tpl-asset-actions {
   display: flex;
   flex-wrap: wrap;
