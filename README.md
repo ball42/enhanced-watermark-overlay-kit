@@ -29,7 +29,7 @@ Both modes preview through `wallrender/`, or Pillow for the photo editor. `wallr
 - **On a phone** — while a field is edited, a strip at the top of the screen shows the wallpaper, the layer being edited close up, and any warnings. Tap it for the full preview.
 - **Devices** — safe-area guides for the clock, controls and dock, and a grid that shows how each iPhone and iPad crops the canvas. The checked devices follow the canvas preset until you change them.
 - **Role variants** — one template with a background and wording per device role, read from a Jamf extension attribute.
-- **Asset library** — PNG and JPEG images that backgrounds and image layers use. Choose a file, or drop one anywhere on the page. On a Mac an iPhone photo (HEIC) works too: it is kept as an upright JPEG without its location or other details. A deleted or replaced one waits 30 days under Recently deleted, which says the day it goes for good, with Restore and Delete forever.
+- **Asset library** — PNG and JPEG images that backgrounds and image layers use. Choose a file, or drop one anywhere on the page. On a Mac an iPhone photo (HEIC) works too: it is kept as an upright JPEG. Every picture is kept without where, when and with which phone it was taken, its pixels untouched, and downloads never carry those. If pictures from an older EWOK still hold a position, Assets says how many, and **Remove positions** takes it out after asking. A deleted or replaced one waits 30 days under Recently deleted, which says the day it goes for good, with Restore and Delete forever.
 - **Ready for JAWA?** — hovering Download for JAWA, or its ▾ button, shows a preflight: whether JAWA's wallrender renders it, how many of your devices fit, the sample render's warnings by kind, and whether the assets are there, each with the way to it. When all pass, the button reads "Ready: Download for JAWA".
 - **Export** — a `.brander.json` package for JAWA's template store, or a `.zip` bundle for Brander's assets folder. Both open again in EWOK. After a package download the top bar says its sha256, the one JAWA's store shows for the upload, and More › Downloads lists the last 20 with a thumbnail.
 - **iPhone and iPad from one design** — under Layers, **Add canvas** turns the template into a set and lays out an iPad canvas from the iPhone one. Preview shows both canvases side by side, the one being edited outlined ("✎ Editing · iPad (square)"); click a frame or its tab to edit the other. Words, colors and QR data are shared, so a change is made once and both frames update. A box dragged on the iPad gets an iPad position of its own (its row says "◆ iPad position", with **Relink** to put it back on the iPhone layout); the rest stay "Linked". The draft keeps the set, and **Download set** gives one `.zip` with a template per device type and the set itself, which Open takes back. From the command line, `wallrender set add`, `set preview` and `set export` do the same; see wallrender's README.
@@ -103,6 +103,7 @@ utils/
   image_processing.py   # Photo editor: resize, overlays, backgrounds, watermarks (Pillow)
   color_vision.py       # The red-green color-blind view's numbers, and its warning about roles
   heic.py               # iPhone photos (HEIC) to JPEG with macOS's sips
+  photo_details.py      # Takes the GPS position and other details out of a PNG or JPEG, pixels untouched
   cleanup.py            # Removes uploads and results an hour after their last use
 templates/
   index.html            # Photo editor page
@@ -148,6 +149,8 @@ Template designer:
 | `GET` | `/api/template/assets/<asset_id>/thumb` | A thumbnail of one asset, at most 96 px on its longest side, for the library list (made once, kept in the library's `.thumbs/`) |
 | `DELETE` | `/api/template/assets/<asset_id>` | Delete one asset (it waits 30 days in the library's `.trash/`) |
 | `POST` | `/api/template/assets/<asset_id>/restore` | Undo a delete: bring the asset back from the trash |
+| `GET` | `/api/template/positions` | Count the pictures (in the library, and deleted) that still say where they were taken |
+| `POST` | `/api/template/positions` | Take the position and other details out of those pictures; the old bytes are not kept |
 | `GET` | `/api/template/trash` | List every deleted or replaced copy, with the day it goes for good |
 | `GET` | `/api/template/trash/<slot>/<name>/thumb` | A thumbnail of one copy in the trash |
 | `POST` | `/api/template/trash/<slot>/<name>/restore` | Put one copy back in the library; `?swap=yes` moves an asset that has its id now to the trash |

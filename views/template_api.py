@@ -34,7 +34,7 @@ from wallrender.render import (LARGE_TEXT, MIN_FONT_PX, READABLE_MIN, _box_px, _
 from wallrender.roles import resolve
 from wallrender.variables import substitute
 from wallrender.schema import ASSET_ID, MAX_PIXELS, MAX_SIDE, newer_than
-from utils import color_vision, heic
+from utils import color_vision, heic, photo_details
 from utils.pillow_target import pillow_check
 
 template_bp = Blueprint("template_api", __name__, url_prefix="/api/template")
@@ -739,7 +739,7 @@ def download_library():
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as library:  # PNG and JPEG are compressed already
         for _asset_id, path in files:
-            library.write(path, os.path.basename(path))
+            _add_picture(library, path)
     buffer.seek(0)
     return send_file(buffer, mimetype="application/zip", as_attachment=True,
                      download_name=f"ewok-asset-library-{time.strftime('%Y-%m-%d')}.zip")
@@ -782,14 +782,33 @@ def _check_asset(data):
     return fmt, width, height
 
 
-def _same_bytes(path, data):
+def _read(path):
     with open(path, "rb") as handle:
-        return handle.read() == data
+        return handle.read()
+
+
+def _same_picture(path, data):
+    """Whether a library file is data (which has no details). One an older
+    EWOK kept with its details is the same picture without them."""
+    return data in (kept := _read(path), photo_details.strip(kept))
+
+
+def _to_send(path):
+    """A library file as it leaves EWOK: never with where or with what it was
+    taken, though one kept before EWOK-195 may still hold that here."""
+    return photo_details.strip(_read(path))
+
+
+def _add_picture(bundle, path):
+    entry = zipfile.ZipInfo.from_file(path, os.path.basename(path), strict_timestamps=False)
+    bundle.writestr(entry, _to_send(path), bundle.compression)
 
 
 def _store_asset(asset_id, data):
-    """Keep data as <id>.png or .jpg. A different file already under that id
-    moves to the trash's replaced slot, so restore can bring it back. Returns (info, None) or (None, error)."""
+    """Keep data as <id>.png or .jpg, without its details (where, when and with
+    what it was taken). A different file already under that id moves to the
+    trash's replaced slot, so restore can bring it back. Returns (info, None) or (None, error)."""
+    raw, data = data, photo_details.strip(data)
     checked = _check_asset(data)
     if isinstance(checked, str):
         return None, checked
@@ -798,7 +817,11 @@ def _store_asset(asset_id, data):
     path = os.path.join(_folder(), f"{asset_id}.{FORMATS[fmt]}")
     with LIBRARY:
         old = _asset_path(asset_id)
-        if old and _same_bytes(old, data):
+        if data != raw:
+            _note_cleaned(raw, data)
+        if old and _same_picture(old, data):
+            if _read(old) != data:  # kept with its details before; the same picture, so nothing to undo
+                _write_over(old, data)
             return info, None
         _empty_trash()
         # Whole on disk before the old one moves, so a full disk loses neither.
@@ -813,6 +836,96 @@ def _store_asset(asset_id, data):
             if os.path.exists(partial):
                 os.remove(partial)
     return info, None
+
+
+# --- Where a photo was taken: in a library from before EWOK-195 -----------
+
+# Uploads lose it on the way in, and downloads never carry it. A file kept
+# before still holds it on this computer: the page says how many do, and they
+# are cleaned only when a person says so.
+CLEANED = ".cleaned.json"
+_POSITIONS = {}  # path: ((mtime, size), whether it holds a position)
+
+
+def _write_over(path, data):
+    """New bytes for a file in the library or its trash, whole or not at all."""
+    partial = f"{path}.part"
+    try:
+        with open(partial, "wb") as handle:
+            handle.write(data)
+        os.replace(partial, path)
+    finally:
+        if os.path.exists(partial):
+            os.remove(partial)
+
+
+def cleaned_digests():
+    """{sha256 of a file with its details: sha256 without}, so a version on
+    the shelf that noted the first does not say its picture was replaced."""
+    try:
+        noted = json.loads(_read(os.path.join(_folder(), CLEANED)))
+    except (OSError, ValueError):
+        return {}
+    return noted if isinstance(noted, dict) else {}
+
+
+def _note_cleaned(raw, clean):
+    """Remember that these two are one picture. Hold LIBRARY."""
+    noted = cleaned_digests()
+    before, after = hashlib.sha256(raw).hexdigest(), hashlib.sha256(clean).hexdigest()
+    if noted.get(before) != after:
+        _write_over(os.path.join(_folder(), CLEANED), json.dumps({**noted, before: after}).encode())
+
+
+def _with_position():
+    """(paths in the library, paths in its trash) that hold a position. A
+    file is read once, then again only when it changes."""
+    seen, found = {}, ([], [])
+    places = [(0, path) for _id, path in _library_files()]
+    places += [(1, _slot_path(slot, name)) for slot, name, _id, _trashed in _trash_copies()]
+    for where, path in places:
+        try:
+            stat = os.stat(path)
+            key = (stat.st_mtime_ns, stat.st_size)
+            known = _POSITIONS.get(path)
+            seen[path] = known if known and known[0] == key else (key, photo_details.holds_position(_read(path)))
+        except OSError:
+            continue  # gone meanwhile
+        if seen[path][1]:
+            found[where].append(path)
+    _POSITIONS.clear()
+    _POSITIONS.update(seen)
+    return found
+
+
+@template_bp.route("/positions", methods=["GET"])
+@_library_change
+def count_positions():
+    """How many pictures kept here still say where they were taken."""
+    library, deleted = _with_position()
+    return jsonify({"library": len(library), "deleted": len(deleted)})
+
+
+@template_bp.route("/positions", methods=["POST"])
+@_library_change
+def clean_positions():
+    """Take the details out of those pictures, in the library and the trash.
+    The old bytes are not kept: that would keep the position. So each file is
+    replaced only when the new one draws the same picture to the pixel."""
+    cleaned = failed = 0
+    for path in [p for paths in _with_position() for p in paths]:
+        try:
+            raw = _read(path)
+            clean = photo_details.strip(raw)
+            if not photo_details.looks_same(raw, clean):
+                failed += 1
+                continue
+            _note_cleaned(raw, clean)
+            _write_over(path, clean)
+            cleaned += 1
+        except OSError:
+            failed += 1
+    return jsonify({"cleaned": cleaned, "failed": failed})
 
 
 @template_bp.route("/assets/<asset_id>", methods=["GET"])
@@ -1076,8 +1189,7 @@ def export_set():
             bundle.writestr(names[canvas["id"]], json.dumps(canvas["template"], indent=2) + "\n")
         bundle.writestr(f"{slug}.set.json", json.dumps(tset, indent=2) + "\n")
         for asset_id in ids:
-            path = _asset_path(asset_id)
-            bundle.write(path, os.path.basename(path))
+            _add_picture(bundle, _asset_path(asset_id))
         bundle.writestr("README.txt", SET_README.format(files=listing, set_file=f"{slug}.set.json"))
         problem = _zip_wont_open(len(buffer.getbuffer()), bundle.infolist())
     if problem:
@@ -1148,8 +1260,7 @@ def export_bundle():
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as bundle:
         bundle.writestr(f"{name}.json", json.dumps(template, indent=2) + "\n")
         for asset_id in asset_ids(template):
-            path = _asset_path(asset_id)
-            bundle.write(path, os.path.basename(path))
+            _add_picture(bundle, _asset_path(asset_id))
         bundle.writestr("README.txt", README.format(name=name))
         problem = _zip_wont_open(len(buffer.getbuffer()), bundle.infolist())
     if problem:
@@ -1189,8 +1300,7 @@ def export_package():
         return jsonify({"problems": [f"asset {i!r} is not in the library" for i in missing]}), 422
     assets = {}
     for asset_id in asset_ids(template):
-        with open(_asset_path(asset_id), "rb") as handle:
-            assets[asset_id] = base64.b64encode(handle.read()).decode("ascii")
+        assets[asset_id] = base64.b64encode(_to_send(_asset_path(asset_id))).decode("ascii")
     name = template.get("name") or "Untitled template"
     # The store can refuse a template its vendored wallrender cannot render.
     package = {"kind": "brander-template", "format": 1, "name": name,
@@ -1329,16 +1439,16 @@ def _store_imported(template, found, used=None):
         elif not ASSET_ID.fullmatch(asset_id):
             skipped.append(f"{name}: not a valid asset id")
         else:
-            usable[asset_id] = (name, data)
+            usable[asset_id] = (name, data, photo_details.strip(data))
     conflicts = sorted(
-        asset_id for asset_id, (_, data) in usable.items()
-        if (path := _asset_path(asset_id)) and not _same_bytes(path, data)
+        asset_id for asset_id, (_, _raw, data) in usable.items()
+        if (path := _asset_path(asset_id)) and not _same_picture(path, data)
         and not isinstance(_check_asset(data), str))
     if conflicts and choice not in ("yes", "no"):
         return jsonify({"error": "That template has assets with the same ids as library assets.",
                         "conflicts": conflicts}), 409
     added, replaced, kept = [], [], []
-    for asset_id, (name, data) in usable.items():
+    for asset_id, (name, data, _clean) in usable.items():
         if asset_id in conflicts and choice == "no":
             kept.append(asset_id)
             continue

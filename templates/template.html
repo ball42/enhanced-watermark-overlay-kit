@@ -144,8 +144,8 @@
                     </details>
 
                     <details class="rb-card section-container tpl-section" id="assetsSection">
-                        <summary><h2 id="assetsHeading" class="tpl-heading"><i class="fas fa-images" aria-hidden="true"></i> Assets</h2></summary>
-                        <p class="tpl-hint">PNG or JPEG backgrounds and logos; on a Mac, an iPhone photo (HEIC) is kept as a JPEG. Choose a file, or drop one anywhere on this page. Brander loads them by id from its assets folder.</p>
+                        <summary><h2 id="assetsHeading" class="tpl-heading"><i class="fas fa-images" aria-hidden="true"></i> Assets</h2> <span id="assetPlacesBadge" class="rb-badge rb-badge--warn" hidden></span></summary>
+                        <p class="tpl-hint">PNG or JPEG backgrounds and logos; on a Mac, an iPhone photo (HEIC) is kept as a JPEG. Choose a file, or drop one anywhere on this page. Where and when a photo was taken, and with which phone, is left out. Brander loads them by id from its assets folder.</p>
                         <ul id="assetList" class="tpl-asset-list"></ul>
                         <div class="tpl-asset-actions">
                             <label class="rb-btn rb-btn--outline ewok-btn--neutral tpl-file-btn">
@@ -156,6 +156,14 @@
                         </div>
                         <p class="tpl-hint">EWOK keeps the only copy of these files. Download the library now and then to keep one elsewhere.</p>
                         <p id="assetStatus" class="tpl-status tpl-asset-status" aria-live="polite"></p>
+                        <div id="assetPlaces" class="rb-alert rb-alert--warn tpl-places" role="group" aria-labelledby="assetPlacesTitle" hidden>
+                            <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                            <div class="rb-alert__content">
+                                <p class="rb-alert__title" id="assetPlacesTitle">Warning: <span id="assetPlacesText"></span></p>
+                                <p class="rb-alert__body">It is the GPS position a phone writes into a photo. Downloads leave it out; the files on this computer still hold it.</p>
+                                <button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="cleanPlaces">Remove positions…</button>
+                            </div>
+                        </div>
                         <details id="assetTrash" class="tpl-removed" hidden>
                             <summary>Recently deleted (<span id="assetTrashCount">0</span>)</summary>
                             <p class="tpl-hint">Each copy waits here for 30 days, then goes for good. A template that uses a deleted asset says it is missing until you restore it.</p>

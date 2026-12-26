@@ -152,7 +152,8 @@ def list_versions(tid):
     if not doc:
         return _gone()
     body = doc["body"]
-    return jsonify({"versions": shelf.versions(_folder(), tid, art=_art()),
+    return jsonify({"versions": shelf.versions(_folder(), tid, art=_art(),
+                                               cleaned=template_api.cleaned_digests()),
                     "current": {"rev": doc["rev"], "at": doc["at"], "name": doc.get("name") or "",
                                 "layers": len(body["template"]["layers"]), "canvases": len(body["canvases"] or [])}})
 
@@ -177,7 +178,7 @@ def restore(tid, vid):
     with ?art=today."""
     art = _art()
     old = shelf.version(_folder(), tid, vid)
-    changes = shelf.art_changes(old, art(old["body"])) if old else None
+    changes = shelf.art_changes(old, art(old["body"]), template_api.cleaned_digests()) if old else None
     if changes and request.args.get("art") != "today":
         ids = ", ".join(changes["changed"] + changes["missing"] + changes["unknown"])
         return jsonify({"error": f"Pictures may differ from when this version was kept: {ids}.", "art": changes}), 409

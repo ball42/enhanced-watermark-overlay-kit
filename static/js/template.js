@@ -1181,6 +1181,7 @@
 
   // What was deleted or replaced, and the day each copy goes for good.
   async function loadAssetTrash() {
+    loadPlaces(); // on its own: a first look reads every file, and nothing waits for it
     const resp = await fetch('/api/template/trash').catch(() => null);
     if (!resp || !resp.ok) return; // the library itself loaded; the list stays as it was
     const items = (await readJson(resp)).items || [];
@@ -1196,6 +1197,53 @@
       restore: () => restoreCopy(item),
       forget: () => forgetCopy(item),
     })));
+  }
+
+  // Pictures kept by an older EWOK that still say where they were taken.
+  let places = { library: 0, deleted: 0 };
+  let placesAsked = 0;
+
+  async function loadPlaces() {
+    const asked = ++placesAsked;
+    const resp = await fetch('/api/template/positions').catch(() => null);
+    if (!resp || !resp.ok || asked !== placesAsked) return; // a newer look is on its way
+    places = await readJson(resp);
+    const { library, deleted } = places;
+    const total = library + deleted;
+    const one = total === 1;
+    $('#assetPlaces').hidden = !total;
+    $('#assetPlacesBadge').hidden = !total;
+    $('#assetPlacesBadge').textContent = `Warning: ${total} with a position`;
+    $('#assetPlacesText').textContent = `${pictures(total)} still ${one ? 'says where it was' : 'say where they were'} taken${
+      deleted ? ` (${library ? `${library} in the library, ${deleted}` : one ? 'it is' : 'all'} in Recently deleted)` : ''}.`;
+  }
+
+  const pictures = (n) => `${n} ${n === 1 ? 'picture' : 'pictures'}`;
+
+  // The files are the only copies, so ask first. The server replaces one only
+  // when the picture stays the same to the pixel.
+  async function cleanPlaces() {
+    const total = places.library + places.deleted;
+    if (!confirm(`Remove the position from ${pictures(total)}? The date, the phone's name and any comments go with it. `
+      + "The pictures look the same. This can't be undone.")) return;
+    const button = $('#cleanPlaces');
+    button.disabled = true;
+    try {
+      const resp = await fetch('/api/template/positions', { method: 'POST' });
+      const body = await readJson(resp);
+      if (!resp.ok) {
+        assetStatus(`Not removed: ${body.error || SERVER_TROUBLE}`);
+        return;
+      }
+      const left = body.failed ? ` ${pictures(body.failed)} could not be changed safely and ${body.failed === 1 ? 'is' : 'are'} as before.` : '';
+      assetStatus(`Removed the position from ${pictures(body.cleaned)}.${left}`);
+      await loadPlaces();
+      if ($('#assetPlaces').hidden) $('#assetsSection > summary').focus(); // the button is gone
+    } catch (err) {
+      assetStatus('Not removed: could not reach EWOK.');
+    } finally {
+      button.disabled = false;
+    }
   }
 
   const fileSize = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
@@ -1571,6 +1619,7 @@
 
   function bindAssets() {
     bindAssetDrop();
+    $('#cleanPlaces').addEventListener('click', cleanPlaces);
     $('#assetFile').addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (!file) return;
