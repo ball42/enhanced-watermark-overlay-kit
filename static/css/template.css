@@ -164,6 +164,12 @@
   font-family: var(--font-mono);
 }
 
+/* A file held over the page: this is where it goes. */
+#assetsSection.is-dropping {
+  outline: 3px dashed var(--color-primary);
+  outline-offset: 2px;
+}
+
 .tpl-asset-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2536,6 +2542,36 @@ button.tpl-fleet-fact-link {
 .tpl-segment button[aria-pressed="true"]::before {
   content: "\2713\00a0";
   content: "\2713\00a0" / ""; /* aria-pressed says it already */
+}
+
+.tpl-viewbar-label {
+  font-size: 0.875rem;
+}
+
+.tpl-cvd-bar {
+  margin-top: var(--space-sm);
+}
+
+.tpl-cvd-note {
+  margin: 0 0 var(--space-sm);
+  padding-left: var(--space-sm);
+  border-left: 3px solid var(--color-text);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.tpl-cvd-filters {
+  position: absolute;
+}
+
+/* The red-green colour-blind view: every picture of the wallpaper in the
+   preview, and nothing else on the page. The filters are in template.html. */
+[data-cvd="deutan"] :is(#previewImage, .tpl-mock-wall, .tpl-frame-pick img, .tpl-screen, #stressRenders img, .tpl-strip img) {
+  filter: url("#cvd-deutan");
+}
+
+[data-cvd="protan"] :is(#previewImage, .tpl-mock-wall, .tpl-frame-pick img, .tpl-screen, #stressRenders img, .tpl-strip img) {
+  filter: url("#cvd-protan");
 }
 
 .tpl-zoom-note {

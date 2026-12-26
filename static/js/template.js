@@ -873,6 +873,15 @@
       appendWarning(li, w);
       const fixFrom = fix || (!target && !blocked ? sampleFix() : null);
       if (fixFrom) li.append(...contrastFixButtons(w, fixFrom));
+      const alike = cvdNamed(w);
+      if (alike) {
+        const box = el('span', 'tpl-warn-fixes');
+        box.append(fixButton('fa-eye', 'See it that way', () => {
+          setCvd(alike.dataset.cvdPick);
+          $('.tpl-segment [data-cvd-pick]').scrollIntoView({ block: 'nearest' });
+        }));
+        li.append(box);
+      }
       ul.append(li);
     });
   }
@@ -880,6 +889,8 @@
   // wallrender counts layers from 0; this page numbers them from 1.
   // Each "layer N" becomes a button that selects that layer's box.
   function appendWarning(li, w) {
+    // Two roles that look alike: named as typed, as on their cards.
+    if (/^roles '/.test(w)) w = w.replace(/'([a-z0-9_-]+)'/g, (m, key) => `'${state.roleLabels[key] || key}'`);
     let at = 0;
     w.replace(/\blayer (\d+)/g, (m, n, offset) => {
       li.append(w.slice(at, offset));
@@ -1288,7 +1299,7 @@
       icon.setAttribute('aria-hidden', 'true');
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept = 'image/png,image/jpeg';
+      input.accept = 'image/png,image/jpeg,.heic,.heif';
       input.setAttribute('aria-label', `Upload ${id}`);
       input.addEventListener('change', () => {
         const file = input.files[0];
@@ -1495,34 +1506,76 @@
     return confirm(`${id} is already in the library${where}. Replace it?`);
   }
 
+  async function uploadAsset(file) {
+    const id = assetIdFromName(file.name);
+    if (id && !confirmReplace(id)) {
+      assetStatus(`Not uploaded: kept the existing asset ${id}.`);
+      return;
+    }
+    const replacing = Boolean(id) && state.assets.some((a) => a.id === id);
+    const form = new FormData();
+    form.append('file', file);
+    try {
+      const resp = await fetch('/api/template/assets', { method: 'POST', body: form });
+      const body = await readJson(resp);
+      if (!resp.ok) {
+        assetStatus(`Upload failed: ${body.error}`);
+        return;
+      }
+      // Known at once, so a second upload of the same id asks before the library has reloaded.
+      state.assets = [...state.assets.filter((a) => a.id !== body.id), body];
+      assetStatus(replacing ? `Replaced asset ${body.id}.` : `Uploaded asset ${body.id}.`);
+      await loadAssets();
+      if (replacing) schedulePreview();
+    } catch (err) {
+      assetStatus('Upload failed: could not reach EWOK.');
+    }
+  }
+
+  // A picture dropped anywhere on the page goes to the library. Without this
+  // the browser would leave the designer to show the file. A picture dragged
+  // from the page itself is not a file from outside, and a file field takes
+  // its own drops.
+  function bindAssetDrop() {
+    const section = $('#assetsSection');
+    let ours = false;
+    const files = (e) => !ours && e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')
+      && !(e.target instanceof Element && e.target.matches('input[type="file"]'));
+    document.addEventListener('dragstart', () => { ours = true; });
+    document.addEventListener('dragend', () => { ours = false; });
+    document.addEventListener('pointermove', () => { ours = false; }); // no dragend when what was dragged is gone
+    document.addEventListener('dragover', (e) => {
+      if (!files(e)) return;
+      e.preventDefault();
+      const busy = Boolean($('dialog[open]')); // a dialog covers the library
+      e.dataTransfer.dropEffect = busy ? 'none' : 'copy';
+      section.classList.toggle('is-dropping', !busy);
+    });
+    document.addEventListener('dragleave', (e) => {
+      if (!e.relatedTarget) section.classList.remove('is-dropping'); // out of the window
+    });
+    document.addEventListener('drop', (e) => {
+      section.classList.remove('is-dropping');
+      if (!files(e)) return;
+      e.preventDefault();
+      if ($('dialog[open]')) return;
+      const dropped = Array.from(e.dataTransfer.files);
+      if (!dropped.length) return;
+      section.open = true;
+      section.scrollIntoView({ block: 'nearest' });
+      if (dropped.length > 1) assetStatus('Not uploaded: drop one picture at a time.');
+      else if (/\.(json|zip)$/i.test(dropped[0].name)) assetStatus('Not uploaded: that is a template file. Choose Open, then Open a file.');
+      else uploadAsset(dropped[0]);
+    });
+  }
+
   function bindAssets() {
-    $('#assetFile').addEventListener('change', async (e) => {
+    bindAssetDrop();
+    $('#assetFile').addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (!file) return;
       e.target.value = '';
-      const id = assetIdFromName(file.name);
-      if (id && !confirmReplace(id)) {
-        assetStatus(`Not uploaded: kept the existing asset ${id}.`);
-        return;
-      }
-      const replacing = Boolean(id) && state.assets.some((a) => a.id === id);
-      const form = new FormData();
-      form.append('file', file);
-      try {
-        const resp = await fetch('/api/template/assets', { method: 'POST', body: form });
-        const body = await readJson(resp);
-        if (!resp.ok) {
-          assetStatus(`Upload failed: ${body.error}`);
-          return;
-        }
-        // Known at once, so a second upload of the same id asks before the library has reloaded.
-        state.assets = [...state.assets.filter((a) => a.id !== body.id), body];
-        assetStatus(replacing ? `Replaced asset ${body.id}.` : `Uploaded asset ${body.id}.`);
-        await loadAssets();
-        if (replacing) schedulePreview();
-      } catch (err) {
-        assetStatus('Upload failed: could not reach EWOK.');
-      }
+      uploadAsset(file);
     });
   }
 
@@ -2825,8 +2878,25 @@
     setZoom(ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, at))]);
   }
 
+  // The red-green colour-blind view: a filter over the preview's pictures
+  // (template.css), so nothing renders again. Like the zoom, it is only how
+  // this page shows the wallpaper: never in the template, a draft or a download.
+  function setCvd(kind) {
+    $('#templateEditor').dataset.cvd = kind;
+    $$('[data-cvd-pick]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cvdPick === kind)));
+    const { name, about } = $(`[data-cvd-pick="${kind}"]`).dataset;
+    const note = $('#cvdNote');
+    note.hidden = !name;
+    note.textContent = name ? `About how it looks with ${name} (${about}), by the simulation of Machado and others, 2009. Most people with red-green color blindness see a little more than this. The template and its downloads keep their true colors.` : '';
+  }
+
+  // The kind a "look alike" warning names, for its "See it that way" button.
+  const cvdNamed = (w) => (/red-green color blindness/.test(w)
+    ? $$('[data-cvd-pick][data-name]').find((b) => w.includes(b.dataset.name)) : null);
+
   function bindView() {
     const box = $('#stageView');
+    $$('[data-cvd-pick]').forEach((b) => b.addEventListener('click', () => setCvd(b.dataset.cvdPick)));
     $$('[data-zoom]').forEach((b) => {
       b.addEventListener('click', () => setZoom(b.dataset.zoom));
       b.addEventListener('keydown', zoomKey);

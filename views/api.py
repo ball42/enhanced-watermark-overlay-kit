@@ -7,6 +7,7 @@ from werkzeug.utils import secure_filename
 from PIL import Image, ImageEnhance, ImageFilter
 
 from config import ALLOWED_EXTENSIONS, PHOTO_FORMATS, WALLPAPER_PRESETS
+from utils import heic
 from utils.image_processing import (
     resize_for_wallpaper, optimize_wallpaper_size,
     add_text_overlays, add_image_overlays,
@@ -94,9 +95,27 @@ def upload_file():
     
     if file and allowed_file(file.filename):
         filename = secure_filename(file.filename)
+        # An iPhone photo is kept as the JPEG (or PNG) made from it. It is
+        # known by its content: a .heic can hold a JPEG, and the other way.
+        converted = None
+        stem, ext = os.path.splitext(filename)
+        if heic.is_heic(file.stream.read(256)):
+            file.stream.seek(0)
+            try:
+                converted, kind = heic.convert(file.stream.read())
+            except heic.HeicError as err:
+                return jsonify({'error': str(err)}), 400
+            filename = f"{stem}.{kind}"
+        elif ext.lower().lstrip('.') in heic.EXTENSIONS:
+            filename = f"{stem}.jpg"
+        file.stream.seek(0)
         unique_filename = f"{uuid.uuid4()}_{filename}"
         filepath = os.path.join(upload_folder(), unique_filename)
-        file.save(filepath)
+        if converted is None:
+            file.save(filepath)
+        else:
+            with open(filepath, 'wb') as handle:
+                handle.write(converted)
         
         # Get image dimensions, and refuse what is not an image or too big
         try:
