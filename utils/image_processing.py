@@ -209,6 +209,72 @@ def parse_position(value, total, default=0):
     return default
 
 
+def overlay_font_size(img, overlay):
+    """A text overlay's size in pixels: size_percent (of the width), or the
+    bare size of older callers."""
+    size_percent = overlay.get('size_percent')
+    if size_percent:
+        return int(img.width * (size_percent / 100))
+    return overlay.get('size', 24)
+
+
+def _draw_count(effect, strength):
+    """How many times _draw_text_with_effects draws the text."""
+    strength = max(0, strength or 0)
+    if effect == 'shadow':
+        return 2
+    if effect == 'outline':
+        return (2 * strength + 1) ** 2
+    if effect == 'glow':
+        return strength * 2 * 12 + 1
+    return 1
+
+
+# What drawing text costs, in seconds, measured on an Apple silicon Mac with
+# Pillow 13: each draw pays for the call (per line), each character, and each
+# pixel of the text's box, more for those that land on the photo. A see-through
+# layer also costs a pass over the whole photo.
+_PER_LINE = 20e-6
+_PER_CHARACTER = 12e-6
+_PER_TEXT_PIXEL = 1e-9
+_PER_SEEN_PIXEL = 2e-9
+_PER_LAYER_PIXEL = 3e-9
+
+
+def _draw_seconds(img, text, size, family=None):
+    """One draw of this text. Text too large for Pillow to draw at all is
+    endless."""
+    measure = ImageDraw.Draw(Image.new('RGBA', (1, 1)))
+    left, top, right, bottom = measure.textbbox((0, 0), text, font=load_font(size, family))
+    box = (right - left) * (bottom - top)
+    if box > 2 * Image.MAX_IMAGE_PIXELS:
+        return math.inf
+    return (_PER_LINE * (text.count('\n') + 1) + _PER_CHARACTER * len(text)
+            + _PER_TEXT_PIXEL * box + _PER_SEEN_PIXEL * min(box, img.width * img.height))
+
+
+def text_too_slow(img, text_overlays, watermark, limit):
+    """Whether drawing this text on img would take more than limit seconds."""
+    layer = _PER_LAYER_PIXEL * img.width * img.height
+    seconds = 0
+    for overlay in text_overlays:
+        text = overlay.get('text', '')
+        if not text:
+            continue
+        draws = _draw_count(overlay.get('text_effect', 'none'), overlay.get('effect_strength', 3))
+        seconds += draws * _draw_seconds(img, text, overlay_font_size(img, overlay),
+                                         overlay.get('font_family'))
+        if overlay.get('text_opacity', 100) < 100:
+            seconds += layer
+        if seconds > limit:  # no need to measure the rest
+            return True
+    if watermark and watermark.get('type') == 'text':
+        text = watermark.get('text', '').strip()
+        if text:
+            seconds += layer + _draw_seconds(img, text, watermark_font_size(img, watermark))
+    return seconds > limit
+
+
 def add_text_overlays(img, text_overlays):
     """Add text overlays to image with alignment support and percentage-based sizing"""
     draw = ImageDraw.Draw(img)
@@ -221,12 +287,7 @@ def add_text_overlays(img, text_overlays):
         x = overlay.get('x', 0)
         y = overlay.get('y', 0)
 
-        # Handle percentage-based sizing (new) or absolute sizing (legacy)
-        size_percent = overlay.get('size_percent')
-        if size_percent:
-            size = int(img.width * (size_percent / 100))
-        else:
-            size = overlay.get('size', 24)
+        size = overlay_font_size(img, overlay)
 
         alignment = overlay.get('alignment', 'center')
         color = overlay.get('color', '#FFFFFF')
@@ -525,11 +586,13 @@ WATERMARK_MARGIN_SHARE = 0.025
 
 def watermark_font_size(img, watermark_config):
     """The watermark's font size in pixels for this image. size_percent (of
-    the width) is the setting; a bare pixel size is kept for older callers."""
+    the width) is the setting; a bare pixel size is kept for older callers,
+    held to the same largest share."""
     if 'size_percent' not in watermark_config and 'size' in watermark_config:
         size = watermark_config['size']
         if isinstance(size, (int, float)) and not isinstance(size, bool) and size == size:
-            return max(1, int(size))
+            largest = max(1, round(img.width * WATERMARK_PERCENT_RANGE[1] / 100))
+            return int(max(1, min(size, largest)))
     percent = watermark_config.get('size_percent')
     if isinstance(percent, bool) or not isinstance(percent, (int, float)) \
             or percent != percent or percent <= 0:

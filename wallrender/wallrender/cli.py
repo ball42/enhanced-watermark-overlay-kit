@@ -173,18 +173,26 @@ def role_keys(template: dict) -> list:
     return list(variants)[:MAX_STRESS_ROLES]
 
 
+def _cannot_write(output: str, err: OSError) -> int:
+    """Say in one line why the output path can't take the file; the exit code."""
+    if isinstance(err, FileNotFoundError):
+        why = f"the folder {os.path.dirname(output) or '.'} does not exist; create the folder first"
+    else:
+        why = f"{err.strerror or err}; choose another output path"
+    print(f"error: {output}: {why}", file=sys.stderr)
+    return 1
+
+
 def _save(image, output: str) -> bool:
     """Write the render; when the path can't take it, say why in one line."""
     try:
         image.save(output)
         return True
     except ValueError:  # Pillow picks the format from the ending
-        why = "can't tell the image type from that name; use a name ending in .png"
-    except FileNotFoundError:
-        why = f"the folder {os.path.dirname(output) or '.'} does not exist; create the folder first"
+        print(f"error: {output}: can't tell the image type from that name; use a name ending "
+              "in .png", file=sys.stderr)
     except OSError as err:
-        why = f"{err.strerror or err}; choose another output path"
-    print(f"error: {output}: {why}", file=sys.stderr)
+        _cannot_write(output, err)
     return False
 
 
@@ -287,9 +295,12 @@ def set_add(args: argparse.Namespace) -> int:
         tset = add_canvas(source, args.canvas)
     except (OSError, ValueError) as err:
         return _set_problems(err.problems if isinstance(err, TemplateError) else [f"{args.source}: {err}"])
-    with open(args.output, "w", encoding="utf-8") as handle:
-        json.dump(tset, handle, indent=2)
-        handle.write("\n")
+    try:
+        with open(args.output, "w", encoding="utf-8") as handle:
+            json.dump(tset, handle, indent=2)
+            handle.write("\n")
+    except OSError as err:
+        return _cannot_write(args.output, err)
     added = tset["canvases"][-1]
     size = added["canvas"]
     print(f"added {added['label']} ({size['width']}x{size['height']}), laid out from "
@@ -409,12 +420,21 @@ def set_export(args: argparse.Namespace) -> int:
         return _set_problems([f"asset {i!r} is not in {folder}" for i in missing])
     slug = re.sub(r"[^a-z0-9]+", "-", str(tset.get("name") or "set").lower()).strip("-")[:64] or "set"
     names = {canvas["id"]: f"{slug}-{canvas['id']}.json" for canvas in canvases}
+    listing = "\n".join(f"- {names[c['id']]}: {c['label']}" for c in canvases)
+    try:
+        _write_zip(args.output, slug, names, canvases, tset, files, listing)
+    except OSError as err:
+        return _cannot_write(args.output, err)
     for canvas in canvases:
         print(f"{names[canvas['id']]}: {canvas['label']} ({canvas['template']['canvas']['width']}x"
               f"{canvas['template']['canvas']['height']})")
-    listing = "\n".join(f"- {names[c['id']]}: {c['label']}" for c in canvases)
-    out_dir = os.path.dirname(os.path.abspath(args.output))
-    handle, partial = tempfile.mkstemp(dir=out_dir, suffix=".part")
+    print(f"wrote {args.output} ({len(canvases)} templates, {len(files)} assets)")
+    return 0
+
+
+def _write_zip(output, slug, names, canvases, tset, files, listing) -> None:
+    """The export, written beside the output and renamed into place."""
+    handle, partial = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(output)), suffix=".part")
     os.close(handle)
     try:
         with zipfile.ZipFile(partial, "w", zipfile.ZIP_DEFLATED) as bundle:
@@ -424,12 +444,10 @@ def set_export(args: argparse.Namespace) -> int:
             for path in files.values():
                 bundle.write(path, os.path.basename(path))
             bundle.writestr("README.txt", SET_README.format(files=listing, set_file=f"{slug}.set.json"))
-        os.replace(partial, args.output)
+        os.replace(partial, output)
     finally:
         if os.path.exists(partial):
             os.remove(partial)
-    print(f"wrote {args.output} ({len(canvases)} templates, {len(files)} assets)")
-    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
