@@ -6,7 +6,8 @@ import uuid
 from werkzeug.utils import secure_filename
 from PIL import Image, ImageEnhance, ImageFilter
 
-from config import ALLOWED_EXTENSIONS, PHOTO_FORMATS, WALLPAPER_PRESETS
+from config import (ALLOWED_EXTENSIONS, MAX_EFFECT_STRENGTH, MAX_OVERLAYS, MAX_PHOTO_PIXELS,
+                    MAX_TEXT_SIZE, MAX_TEXT_SIZE_PERCENT, PHOTO_FORMATS, WALLPAPER_PRESETS)
 from utils import heic
 from utils.image_processing import (
     resize_for_wallpaper, optimize_wallpaper_size,
@@ -17,7 +18,6 @@ from utils.image_processing import (
 api_bp = Blueprint('api', __name__, url_prefix='/api')
 logger = logging.getLogger(__name__)
 
-MAX_PHOTO_PIXELS = 40_000_000  # same budget as wallrender's canvas
 RESIZE_RANGE = (10, 400)  # percent, as the slider offers
 # The live preview (`preview: true`) is the full result made at most this
 # long on its longer side: the preview box is under 1000 CSS px wide, so 1600
@@ -50,6 +50,33 @@ def bad_setting(data):
             if isinstance(value, bool) or not isinstance(value, (int, float)) \
                     or value != value or value in (float('inf'), float('-inf')):
                 return label
+    return None
+
+
+# A text overlay's numbers that decide how much work it is, and their ceilings.
+OVERLAY_LIMITS = (
+    ('effect_strength', 'Effect strength', MAX_EFFECT_STRENGTH),
+    ('size', 'Text size', MAX_TEXT_SIZE),
+    ('size_percent', 'Text size in percent', MAX_TEXT_SIZE_PERCENT),
+)
+
+
+def bad_overlays(data):
+    """A sentence saying what is wrong with the overlays, or None."""
+    for key, label in (('text_overlays', 'text overlays'), ('image_overlays', 'image overlays')):
+        overlays = data.get(key, [])
+        if not isinstance(overlays, list) or not all(isinstance(o, dict) for o in overlays):
+            return f'The {label} must be a list.'
+        if len(overlays) > MAX_OVERLAYS:
+            return f'Use {MAX_OVERLAYS} {label} at most.'
+    for overlay in data.get('text_overlays', []):
+        for key, label, most in OVERLAY_LIMITS:
+            value = overlay.get(key)
+            if value is None:
+                continue
+            # `not value <= most` also refuses NaN.
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not value <= most:
+                return f'{label} must be a number, {most} at most.'
     return None
 
 
@@ -184,6 +211,9 @@ def process_image():
     label = bad_setting(data)
     if label:
         return jsonify({'error': f'{label} must be a number.'}), 400
+    problem = bad_overlays(data)
+    if problem:
+        return jsonify({'error': problem}), 400
     
     input_path = safe_filepath(data['filename'], upload_folder())
     if not input_path or not os.path.exists(input_path):
@@ -191,8 +221,8 @@ def process_image():
             return jsonify({'error': EXPIRED}), 410
         return jsonify({'error': 'File not found'}), 404
     mark_used(input_path)
-    for overlay in data.get('image_overlays') or []:
-        if isinstance(overlay, dict) and isinstance(overlay.get('filename'), str):
+    for overlay in data.get('image_overlays', []):
+        if isinstance(overlay.get('filename'), str):
             overlay_path = safe_filepath(overlay['filename'], upload_folder())
             if overlay_path and os.path.exists(overlay_path):
                 mark_used(overlay_path)

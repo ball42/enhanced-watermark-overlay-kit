@@ -35,6 +35,14 @@ ALLOWED_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp', 'heic', 'heif'
 PHOTO_FORMATS = ('PNG', 'JPEG', 'GIF', 'BMP', 'WEBP')
 MAX_CONTENT_LENGTH = 16 * 1024 * 1024  # 16MB max file size
 
+# The photo editor's ceilings, far above what the page offers, so only a typo
+# or a hand-made request meets them.
+MAX_PHOTO_PIXELS = 40_000_000  # a photo or a resized overlay; wallrender's canvas budget
+MAX_OVERLAYS = 50  # of each kind
+MAX_EFFECT_STRENGTH = 30  # the slider stops at 10; outline draws the text (2s+1)^2 times
+MAX_TEXT_SIZE = 1000  # pixels; the size box stops at 200
+MAX_TEXT_SIZE_PERCENT = 100  # of the photo's width; the size box stops at 50
+
 # Template mode: values Brander can print (its allowlist), and canvas presets.
 BRANDER_VARIABLES = ['device_name', 'serial_number', 'asset_tag', 'jss_id', 'location.building']
 TEMPLATE_CANVASES = {
