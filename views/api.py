@@ -7,12 +7,13 @@ from werkzeug.utils import secure_filename
 from PIL import Image, ImageEnhance, ImageFilter
 
 from config import (ALLOWED_EXTENSIONS, MAX_EFFECT_STRENGTH, MAX_OVERLAYS, MAX_PHOTO_PIXELS,
-                    MAX_TEXT_SIZE, MAX_TEXT_SIZE_PERCENT, PHOTO_FORMATS, WALLPAPER_PRESETS)
+                    MAX_TEXT_LENGTH, MAX_TEXT_SECONDS, MAX_TEXT_SIZE, MAX_TEXT_SIZE_PERCENT,
+                    PHOTO_FORMATS, WALLPAPER_PRESETS)
 from utils import heic
 from utils.image_processing import (
     resize_for_wallpaper, optimize_wallpaper_size,
     add_text_overlays, add_image_overlays,
-    add_background, add_watermark, upright, upright_size
+    add_background, add_watermark, text_too_slow, upright, upright_size
 )
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
@@ -30,6 +31,8 @@ PREVIEW_JPEG_QUALITY = 85
 UPLOAD_NAME = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_')
 EXPIRED = 'This upload expired after an hour without use. Upload it again.'
 UNEXPECTED = 'EWOK hit an error; the log has details.'
+TOO_SLOW = ('That text would take too long to draw. Use a smaller text size, a weaker effect, '
+            'or fewer or shorter texts.')
 # The photo editor's sliders, by the label the page shows for each.
 SETTINGS = {
     'opacity': 'Image Opacity',
@@ -61,15 +64,25 @@ OVERLAY_LIMITS = (
 )
 
 
+def bad_text(value):
+    """Whether a text to draw is not words, or is more of them than allowed."""
+    return value is not None and (not isinstance(value, str) or len(value) > MAX_TEXT_LENGTH)
+
+
 def bad_overlays(data):
-    """A sentence saying what is wrong with the overlays, or None."""
+    """A sentence saying what is wrong with the overlays or watermark, or None."""
     for key, label in (('text_overlays', 'text overlays'), ('image_overlays', 'image overlays')):
         overlays = data.get(key, [])
         if not isinstance(overlays, list) or not all(isinstance(o, dict) for o in overlays):
             return f'The {label} must be a list.'
         if len(overlays) > MAX_OVERLAYS:
             return f'Use {MAX_OVERLAYS} {label} at most.'
+    watermark = data.get('watermark')
+    if isinstance(watermark, dict) and bad_text(watermark.get('text')):
+        return f'Watermark text must be words, {MAX_TEXT_LENGTH} characters at most.'
     for overlay in data.get('text_overlays', []):
+        if bad_text(overlay.get('text')):
+            return f'Overlay text must be words, {MAX_TEXT_LENGTH} characters at most.'
         for key, label, most in OVERLAY_LIMITS:
             value = overlay.get(key)
             if value is None:
@@ -302,6 +315,12 @@ def process_image():
                         target_size = WALLPAPER_PRESETS[preset_name]
                         result_img = resize_for_wallpaper(result_img, target_size, data.get('fit_mode', 'fit'))
             
+            # The size is final here; refuse text that would draw for too long
+            # before drawing any of it.
+            if text_too_slow(result_img, data.get('text_overlays', []), data.get('watermark'),
+                             MAX_TEXT_SECONDS):
+                return jsonify({'error': TOO_SLOW}), 400
+
             # Add text overlays
             if 'text_overlays' in data:
                 result_img = add_text_overlays(result_img, data['text_overlays'])

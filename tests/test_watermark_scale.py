@@ -4,7 +4,8 @@ same on a phone canvas and on a 6K display."""
 import pytest
 from PIL import Image
 
-from utils.image_processing import WATERMARK_PERCENT_DEFAULT, add_watermark
+from utils.image_processing import (WATERMARK_PERCENT_DEFAULT, add_watermark,
+                                    watermark_font_size)
 
 TEXT = "© Example School 2026"
 SIZES = [(1290, 2796), (6016, 3384), (4032, 3024)]
@@ -57,3 +58,19 @@ def test_the_size_field_says_it_is_a_share_of_the_width(client):
     html = client.get("/").get_data(as_text=True)
     assert 'id="watermarkSize"' in html
     assert "% of width" in html
+
+
+@pytest.mark.parametrize("size, pixels", [
+    (100000, 250), (1e308, 250), (float("inf"), 250), (24, 24), (0, 1), (float("-inf"), 1),
+])
+def test_a_bare_pixel_size_is_held_to_the_percent_range(size, pixels):
+    """EWOK-200: a hand-made request can't ask for any size it likes."""
+    assert watermark_font_size(Image.new("L", (1000, 500)), {"size": size}) == pixels
+
+
+def test_the_api_draws_a_huge_bare_size_clamped(client):
+    from tests.test_photo_limits import process, upload
+
+    reply = process(client, upload(client), watermark={"type": "text", "text": "Hi",
+                                                       "size": 100000})
+    assert reply.status_code == 200

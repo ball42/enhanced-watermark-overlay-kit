@@ -42,6 +42,10 @@ MAX_OVERLAYS = 50  # of each kind
 MAX_EFFECT_STRENGTH = 30  # the slider stops at 10; outline draws the text (2s+1)^2 times
 MAX_TEXT_SIZE = 1000  # pixels; the size box stops at 200
 MAX_TEXT_SIZE_PERCENT = 100  # of the photo's width; the size box stops at 50
+MAX_TEXT_LENGTH = 1000  # characters in one text overlay or the watermark
+# The ceilings above still multiply to minutes of drawing, so one request's
+# text is also held to this much work, estimated before any of it is drawn.
+MAX_TEXT_SECONDS = 5
 
 # Template mode: values Brander can print (its allowlist), and canvas presets.
 BRANDER_VARIABLES = ['device_name', 'serial_number', 'asset_tag', 'jss_id', 'location.building']
