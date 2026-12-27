@@ -10,7 +10,7 @@ import re
 
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageChops, ImageOps
 
-from config import PHOTO_FORMATS
+from config import MAX_PHOTO_PIXELS, PHOTO_FORMATS
 
 logger = logging.getLogger(__name__)
 
@@ -202,6 +202,8 @@ def parse_position(value, total, default=0):
             if text.endswith('px'):
                 text = text[:-2].strip()
             return int(float(text))
+        except OverflowError:  # "1e999": too large, not unreadable
+            return int(total) * MAX_PHOTO_PIXELS
         except ValueError:
             return default
     return default
@@ -310,6 +312,12 @@ def add_image_overlays(img, image_overlays, upload_folder, warnings=None):
                     elif not w and not h:
                         w, h = orig_w, orig_h
 
+                    # Before the resize: its memory grows with the area.
+                    if w * h > MAX_PHOTO_PIXELS:
+                        warnings.append(f"Image overlay {name} was skipped: at that width and "
+                                        f"height it would pass {MAX_PHOTO_PIXELS // 1_000_000} "
+                                        "megapixels. Use a smaller value.")
+                        continue
                     overlay_img = overlay_img.resize((w, h), Image.Resampling.LANCZOS)
                 
                 # Apply opacity

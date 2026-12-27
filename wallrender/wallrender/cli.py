@@ -173,6 +173,21 @@ def role_keys(template: dict) -> list:
     return list(variants)[:MAX_STRESS_ROLES]
 
 
+def _save(image, output: str) -> bool:
+    """Write the render; when the path can't take it, say why in one line."""
+    try:
+        image.save(output)
+        return True
+    except ValueError:  # Pillow picks the format from the ending
+        why = "can't tell the image type from that name; use a name ending in .png"
+    except FileNotFoundError:
+        why = f"the folder {os.path.dirname(output) or '.'} does not exist; create the folder first"
+    except OSError as err:
+        why = f"{err.strerror or err}; choose another output path"
+    print(f"error: {output}: {why}", file=sys.stderr)
+    return False
+
+
 def _variant(template, values, assets, output: str, label: str) -> int:
     """Render one stress variant; returns how many problems it showed."""
     try:
@@ -181,7 +196,8 @@ def _variant(template, values, assets, output: str, label: str) -> int:
         for problem in err.problems:
             print(f"[{label}] error: {_label(template, problem)}", file=sys.stderr)
         return len(err.problems)
-    image.save(output)
+    if not _save(image, output):
+        return 1
     for warning in warnings:
         print(f"[{label}] warning: {_label(template, warning)}", file=sys.stderr)
     print(f"wrote {output} ({label} values, {len(warnings)} warnings)")
@@ -235,7 +251,8 @@ def preview(args: argparse.Namespace) -> int:
         for problem in err.problems:
             print(f"error: {_label(template, problem)}", file=sys.stderr)
         return 1
-    image.save(args.output)
+    if not _save(image, args.output):
+        return 1
     if args.devices:
         screens = _screens(template, args.screen)
         for screen in screens:
@@ -335,7 +352,8 @@ def set_preview(args: argparse.Namespace) -> int:
         except TemplateError as err:
             return _set_problems([f"{label}: {_label(template, p)}" for p in err.problems])
         path = f"{stem}-{canvas['id']}{ext}"
-        image.save(path)
+        if not _save(image, path):
+            return 1
         renders.append((label, image))
         for warning in warnings:
             print(f"[{label}] warning: {_label(template, warning)}", file=sys.stderr)
@@ -347,7 +365,8 @@ def set_preview(args: argparse.Namespace) -> int:
         for i in range(len(canvas["template"].get("layers", []))):
             where = f"{canvas['label']} position" if i in own else f"linked to {first}"
             print(f"{_label(canvas['template'], f'layer {i}')}: {where}")
-    _sheet(renders).save(args.output)
+    if not _save(_sheet(renders), args.output):
+        return 1
     print(f"wrote {args.output} (side by side: {', '.join(label for label, _ in renders)})")
     return 3 if args.strict and problems else 0
 
