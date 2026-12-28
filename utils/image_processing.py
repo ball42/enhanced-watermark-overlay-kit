@@ -361,17 +361,13 @@ def _overlay_target(img, overlay, orig_w, orig_h):
     raw_h = overlay.get('height')
     w = parse_position(raw_w, img.width, default=None) if raw_w is not None else None
     h = parse_position(raw_h, img.height, default=None) if raw_h is not None else None
-    # A size of nothing or less is no size.
-    w = w if w and w > 0 else None
-    h = h if h and h > 0 else None
     if w and not h:
         h = int(orig_h * (w / orig_w))
     elif h and not w:
         w = int(orig_w * (h / orig_h))
     elif not w and not h:
         w, h = orig_w, orig_h
-    # A thin picture's other side can round down to 0.
-    return max(1, w), max(1, h)
+    return w, h
 
 
 # What an image overlay costs, in seconds, measured the same way: each pixel of
@@ -468,7 +464,8 @@ def add_image_overlays(img, image_overlays, upload_folder, warnings=None):
 
         except Exception as e:
             logger.warning("Error adding overlay: %s", e)
-            warnings.append(f"Image overlay {name} was skipped: {e}")
+            warnings.append(f"Image overlay {name} was skipped: it could not be drawn. "
+                            "Check its width and height, or upload it again.")
             continue
     
     return img

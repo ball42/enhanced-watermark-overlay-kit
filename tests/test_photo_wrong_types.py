@@ -11,6 +11,8 @@ from tests.test_photo_limits import upload
 JUNK = ['null', '"x"', '"50"', '""', '0', '1', '-1', '1.5', 'true', 'false', '[1]', '[]',
         '{}', '{"a":1}', 'NaN', 'Infinity', '-Infinity', '1e308', '-1e308', '1' + '0' * 400]
 HOLE = '"@@"'
+# The only warnings an image overlay may give.
+PLAIN = ("is not uploaded", "megapixels", "could not be drawn")
 
 TEXT = {"text": "Hi", "size": 20}
 CASES = {f"text.{key}.{effect}": {"text_overlays": [{**TEXT, "text_effect": effect, key: "@@"}]}
@@ -51,7 +53,7 @@ def test_no_wrongly_typed_setting_is_a_500(client, name):
         body = reply.get_json()
         if reply.status_code == 200:
             for warning in body["warnings"]:
-                assert "is not uploaded" in warning or "megapixels" in warning, (junk, warning)
+                assert any(words in warning for words in PLAIN), (junk, warning)
         else:
             assert body["error"], (junk, body)
 
@@ -95,10 +97,12 @@ def test_drawn_with_the_default(client, settings):
     assert reply.get_json()["warnings"] == []
 
 
-@pytest.mark.parametrize("size", [{"width": 0}, {"width": -5}, {"height": 1}, {"width": 1.5}])
-def test_an_image_overlay_with_an_unusable_size_is_still_drawn(client, size):
-    base, other = upload(client), upload(client)
+@pytest.mark.parametrize("size", [{"width": -5}, {"height": -1}, {"width": 1.5}])
+def test_an_overlay_that_cannot_be_drawn_is_named_in_plain_words(client, size):
+    base, other = upload(client), upload(client, 200, 150)
     reply = client.post("/api/process", json={
         "filename": base, "image_overlays": [{"filename": other, **size}]})
     assert reply.status_code == 200
-    assert reply.get_json()["warnings"] == []
+    assert reply.get_json()["warnings"] == [
+        f"Image overlay {other} was skipped: it could not be drawn. "
+        "Check its width and height, or upload it again."]
