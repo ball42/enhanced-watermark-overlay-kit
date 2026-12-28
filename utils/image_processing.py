@@ -192,11 +192,21 @@ def upright_size(img, decode=True):
 
 def parse_position(value, total, default=0):
     """A position or size in pixels: an int or float, or a string such as
-    "25", "25px" or "12.5%" (of total). Anything else gives default."""
+    "25", "25px" or "12.5%" (of total). Anything else gives default. Held
+    within MAX_PHOTO_PIXELS either side of 0, past any picture's edge."""
+    pixels = _parse_pixels(value, total, default)
+    if pixels is None:
+        return None
+    return max(-MAX_PHOTO_PIXELS, min(pixels, MAX_PHOTO_PIXELS))
+
+
+def _parse_pixels(value, total, default):
     if isinstance(value, bool):
         return default
-    if isinstance(value, (int, float)):
-        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) else default
     if isinstance(value, str):
         text = value.strip().lower()
         try:
@@ -454,7 +464,8 @@ def add_image_overlays(img, image_overlays, upload_folder, warnings=None):
 
         except Exception as e:
             logger.warning("Error adding overlay: %s", e)
-            warnings.append(f"Image overlay {name} was skipped: {e}")
+            warnings.append(f"Image overlay {name} was skipped: it could not be drawn. "
+                            "Check its width and height, or upload it again.")
             continue
     
     return img

@@ -1,10 +1,11 @@
 from flask import Blueprint, current_app, request, jsonify, send_file
 import logging
+import math
 import os
 import re
 import uuid
 from werkzeug.utils import secure_filename
-from PIL import Image, ImageEnhance, ImageFilter
+from PIL import Image, ImageColor, ImageEnhance, ImageFilter
 
 from config import (ALLOWED_EXTENSIONS, MAX_EFFECT_STRENGTH, MAX_IMAGE_OVERLAY_SECONDS,
                     MAX_OVERLAYS, MAX_PHOTO_PIXELS,
@@ -48,13 +49,39 @@ SETTINGS = {
 }
 
 
+# A color the drawing code can add an alpha byte to.
+HEX_COLOR = re.compile(r'#[0-9a-fA-F]{6}')
+# A slider number is held within this either side of 0: far past every slider,
+# and still a number Pillow can multiply.
+SLIDER_HELD = 1_000_000
+
+
+def is_number(value):
+    """A finite number. An int of any length is one; true and false are not."""
+    if isinstance(value, bool):
+        return False
+    return isinstance(value, int) or (isinstance(value, float) and math.isfinite(value))
+
+
+def is_color(value):
+    """Whether Pillow can draw in this color: "#RRGGBB", "#RGB", "red"..."""
+    if not isinstance(value, str):
+        return False
+    try:
+        return all(0 <= part <= 255 for part in ImageColor.getrgb(value))
+    except ValueError:
+        return False
+
+
+def is_hex_color(value):
+    return isinstance(value, str) and HEX_COLOR.fullmatch(value) is not None
+
+
 def bad_setting(data):
     """The label of the first slider setting that is not a number, or None."""
     for key, label in SETTINGS.items():
         if key in data:
-            value = data[key]
-            if isinstance(value, bool) or not isinstance(value, (int, float)) \
-                    or value != value or value in (float('inf'), float('-inf')):
+            if not is_number(data[key]):
                 return label
     return None
 
@@ -74,16 +101,27 @@ def bad_text(value):
 
 
 def bad_overlays(data):
-    """A sentence saying what is wrong with the overlays or watermark, or None."""
+    """A sentence saying what is wrong with the overlays, watermark or
+    background, or None. A null setting is one not given."""
     for key, label in (('text_overlays', 'text overlays'), ('image_overlays', 'image overlays')):
         overlays = data.get(key, [])
         if not isinstance(overlays, list) or not all(isinstance(o, dict) for o in overlays):
             return f'The {label} must be a list.'
         if len(overlays) > MAX_OVERLAYS:
             return f'Use {MAX_OVERLAYS} {label} at most.'
-    watermark = data.get('watermark')
-    if isinstance(watermark, dict) and bad_text(watermark.get('text')):
+    for key in ('watermark', 'background'):
+        if data.get(key) and not isinstance(data[key], dict):
+            return f'The {key} must be a set of settings.'
+    watermark = data.get('watermark') or {}
+    if bad_text(watermark.get('text')):
         return f'Watermark text must be words, {MAX_TEXT_LENGTH} characters at most.'
+    if watermark.get('color') is not None and not is_hex_color(watermark['color']):
+        return 'Watermark color must be a color like #FF0000.'
+    if watermark.get('opacity') is not None and not is_number(watermark['opacity']):
+        return 'Watermark opacity must be a number.'
+    for overlay in data.get('image_overlays', []):
+        if overlay.get('opacity') is not None and not is_number(overlay['opacity']):
+            return 'Image overlay opacity must be a number.'
     for overlay in data.get('text_overlays', []):
         if bad_text(overlay.get('text')):
             return f'Overlay text must be words, {MAX_TEXT_LENGTH} characters at most.'
@@ -95,6 +133,20 @@ def bad_overlays(data):
             if isinstance(value, bool) or not isinstance(value, (int, float)) \
                     or not least <= value <= most:
                 return f'{label} must be a number from {least} to {most}.'
+        font = overlay.get('font_family')
+        if font is not None and not isinstance(font, str):
+            return 'Font must be a font name.'
+        if overlay.get('color') is not None and not is_color(overlay['color']):
+            return 'Text color must be a color like #FF0000.'
+        effect = overlay.get('text_effect')
+        effect_color = overlay.get('effect_color')
+        if effect_color is not None and effect in ('shadow', 'outline', 'glow'):
+            # A glow adds its own alpha to the color, so only #RRGGBB will do.
+            readable = is_hex_color if effect == 'glow' else is_color
+            if not readable(effect_color):
+                return 'Effect color must be a color like #FF0000.'
+        if overlay.get('text_opacity') is not None and not is_number(overlay['text_opacity']):
+            return 'Text opacity must be a number.'
     return None
 
 
@@ -105,6 +157,35 @@ def given_settings(overlay):
     if 'effect_strength' in settings:
         settings['effect_strength'] = int(settings['effect_strength'])
     return settings
+
+
+def held(value):
+    """An opacity in percent, held within 0 to 100."""
+    return max(0, min(value, 100))
+
+
+def settle(data):
+    """Ready settings that passed the checks for drawing: a null one is taken
+    out, so its default is used, and a number out of reach is held."""
+    for key in SETTINGS:
+        if key in data:
+            data[key] = max(-SLIDER_HELD, min(data[key], SLIDER_HELD))
+    if 'text_overlays' in data:
+        data['text_overlays'] = [given_settings(o) for o in data['text_overlays']]
+        for overlay in data['text_overlays']:
+            if 'text_opacity' in overlay:
+                overlay['text_opacity'] = held(overlay['text_opacity'])
+    parts = [(data.get('watermark'), ('text', 'color', 'opacity')),
+             (data.get('background'), ('color', 'start_color', 'end_color', 'color1', 'color2'))]
+    parts += [(overlay, ('opacity',)) for overlay in data.get('image_overlays', [])]
+    for part, keys in parts:
+        if not part:
+            continue
+        for key in keys:
+            if part.get(key) is None:
+                part.pop(key, None)
+        if 'opacity' in part and 'opacity' in keys:
+            part['opacity'] = held(part['opacity'])
 
 
 def upload_folder():
@@ -235,14 +316,15 @@ def process_image():
 
     if not isinstance(data, dict) or 'filename' not in data:
         return jsonify({'error': 'No filename provided'}), 400
+    if not isinstance(data['filename'], str) or not data['filename']:
+        return jsonify({'error': 'The filename must be text.'}), 400
     label = bad_setting(data)
     if label:
         return jsonify({'error': f'{label} must be a number.'}), 400
     problem = bad_overlays(data)
     if problem:
         return jsonify({'error': problem}), 400
-    if 'text_overlays' in data:
-        data['text_overlays'] = [given_settings(o) for o in data['text_overlays']]
+    settle(data)
     
     input_path = safe_filepath(data['filename'], upload_folder())
     if not input_path or not os.path.exists(input_path):
@@ -323,7 +405,7 @@ def process_image():
             # Resize for wallpaper mode
             if data.get('wallpaper_mode') and data.get('wallpaper_preset'):
                 preset_name = data['wallpaper_preset']
-                if preset_name in WALLPAPER_PRESETS:
+                if isinstance(preset_name, str) and preset_name in WALLPAPER_PRESETS:
                     if preset_name == 'Optimized':
                         # For optimized mode, calculate best size based on original dimensions
                         result_img = optimize_wallpaper_size(result_img)
@@ -358,7 +440,8 @@ def process_image():
                 result_img = add_watermark(result_img, data['watermark'])
             
             # Determine output format
-            output_format = data.get('output_format', 'png').lower()
+            output_format = data.get('output_format')
+            output_format = output_format.lower() if isinstance(output_format, str) else 'png'
             format_map = {
                 'png': ('PNG', '.png'),
                 'jpeg': ('JPEG', '.jpg'),
