@@ -192,11 +192,21 @@ def upright_size(img, decode=True):
 
 def parse_position(value, total, default=0):
     """A position or size in pixels: an int or float, or a string such as
-    "25", "25px" or "12.5%" (of total). Anything else gives default."""
+    "25", "25px" or "12.5%" (of total). Anything else gives default. Held
+    within MAX_PHOTO_PIXELS either side of 0, past any picture's edge."""
+    pixels = _parse_pixels(value, total, default)
+    if pixels is None:
+        return None
+    return max(-MAX_PHOTO_PIXELS, min(pixels, MAX_PHOTO_PIXELS))
+
+
+def _parse_pixels(value, total, default):
     if isinstance(value, bool):
         return default
-    if isinstance(value, (int, float)):
-        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) else default
     if isinstance(value, str):
         text = value.strip().lower()
         try:
@@ -351,13 +361,17 @@ def _overlay_target(img, overlay, orig_w, orig_h):
     raw_h = overlay.get('height')
     w = parse_position(raw_w, img.width, default=None) if raw_w is not None else None
     h = parse_position(raw_h, img.height, default=None) if raw_h is not None else None
+    # A size of nothing or less is no size.
+    w = w if w and w > 0 else None
+    h = h if h and h > 0 else None
     if w and not h:
         h = int(orig_h * (w / orig_w))
     elif h and not w:
         w = int(orig_w * (h / orig_h))
     elif not w and not h:
         w, h = orig_w, orig_h
-    return w, h
+    # A thin picture's other side can round down to 0.
+    return max(1, w), max(1, h)
 
 
 # What an image overlay costs, in seconds, measured the same way: each pixel of
