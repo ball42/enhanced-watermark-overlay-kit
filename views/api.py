@@ -6,14 +6,15 @@ import uuid
 from werkzeug.utils import secure_filename
 from PIL import Image, ImageEnhance, ImageFilter
 
-from config import (ALLOWED_EXTENSIONS, MAX_EFFECT_STRENGTH, MAX_OVERLAYS, MAX_PHOTO_PIXELS,
+from config import (ALLOWED_EXTENSIONS, MAX_EFFECT_STRENGTH, MAX_IMAGE_OVERLAY_SECONDS,
+                    MAX_OVERLAYS, MAX_PHOTO_PIXELS,
                     MAX_TEXT_LENGTH, MAX_TEXT_SECONDS, MAX_TEXT_SIZE, MAX_TEXT_SIZE_PERCENT,
                     PHOTO_FORMATS, WALLPAPER_PRESETS)
 from utils import heic
 from utils.image_processing import (
     resize_for_wallpaper, optimize_wallpaper_size,
     add_text_overlays, add_image_overlays,
-    add_background, add_watermark, text_too_slow, upright, upright_size
+    add_background, add_watermark, images_too_slow, text_too_slow, upright, upright_size
 )
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
@@ -33,6 +34,8 @@ EXPIRED = 'This upload expired after an hour without use. Upload it again.'
 UNEXPECTED = 'EWOK hit an error; the log has details.'
 TOO_SLOW = ('That text would take too long to draw. Use a smaller text size, a weaker effect, '
             'or fewer or shorter texts.')
+IMAGES_TOO_SLOW = ('Those picture overlays would take too long to draw. Use a smaller width '
+                   'or height, smaller picture files, or fewer overlays.')
 # The photo editor's sliders, by the label the page shows for each.
 SETTINGS = {
     'opacity': 'Image Opacity',
@@ -56,11 +59,12 @@ def bad_setting(data):
     return None
 
 
-# A text overlay's numbers that decide how much work it is, and their ceilings.
+# A text overlay's numbers that decide how much work it is, and their ranges.
+# A size_percent of 0 means "use size".
 OVERLAY_LIMITS = (
-    ('effect_strength', 'Effect strength', MAX_EFFECT_STRENGTH),
-    ('size', 'Text size', MAX_TEXT_SIZE),
-    ('size_percent', 'Text size in percent', MAX_TEXT_SIZE_PERCENT),
+    ('effect_strength', 'Effect strength', -MAX_EFFECT_STRENGTH, MAX_EFFECT_STRENGTH),
+    ('size', 'Text size', 1, MAX_TEXT_SIZE),
+    ('size_percent', 'Text size in percent', 0, MAX_TEXT_SIZE_PERCENT),
 )
 
 
@@ -83,14 +87,24 @@ def bad_overlays(data):
     for overlay in data.get('text_overlays', []):
         if bad_text(overlay.get('text')):
             return f'Overlay text must be words, {MAX_TEXT_LENGTH} characters at most.'
-        for key, label, most in OVERLAY_LIMITS:
+        for key, label, least, most in OVERLAY_LIMITS:
             value = overlay.get(key)
             if value is None:
                 continue
-            # `not value <= most` also refuses NaN.
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not value <= most:
-                return f'{label} must be a number, {most} at most.'
+            # The chained comparison also refuses NaN.
+            if isinstance(value, bool) or not isinstance(value, (int, float)) \
+                    or not least <= value <= most:
+                return f'{label} must be a number from {least} to {most}.'
     return None
+
+
+def given_settings(overlay):
+    """A text overlay without its null settings, so each takes its default,
+    and with a whole effect strength (the effects count in whole pixels)."""
+    settings = {key: value for key, value in overlay.items() if value is not None}
+    if 'effect_strength' in settings:
+        settings['effect_strength'] = int(settings['effect_strength'])
+    return settings
 
 
 def upload_folder():
@@ -227,6 +241,8 @@ def process_image():
     problem = bad_overlays(data)
     if problem:
         return jsonify({'error': problem}), 400
+    if 'text_overlays' in data:
+        data['text_overlays'] = [given_settings(o) for o in data['text_overlays']]
     
     input_path = safe_filepath(data['filename'], upload_folder())
     if not input_path or not os.path.exists(input_path):
@@ -320,6 +336,9 @@ def process_image():
             if text_too_slow(result_img, data.get('text_overlays', []), data.get('watermark'),
                              MAX_TEXT_SECONDS):
                 return jsonify({'error': TOO_SLOW}), 400
+            if images_too_slow(result_img, data.get('image_overlays', []), upload_folder(),
+                               MAX_IMAGE_OVERLAY_SECONDS):
+                return jsonify({'error': IMAGES_TOO_SLOW}), 400
 
             # Add text overlays
             if 'text_overlays' in data:
