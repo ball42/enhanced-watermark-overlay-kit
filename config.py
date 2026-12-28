@@ -46,6 +46,8 @@ MAX_TEXT_LENGTH = 1000  # characters in one text overlay or the watermark
 # The ceilings above still multiply to minutes of drawing, so one request's
 # text is also held to this much work, estimated before any of it is drawn.
 MAX_TEXT_SECONDS = 5
+# The same for its image overlays: fifty large ones took 17 s.
+MAX_IMAGE_OVERLAY_SECONDS = 5
 
 # Template mode: values Brander can print (its allowlist), and canvas presets.
 BRANDER_VARIABLES = ['device_name', 'serial_number', 'asset_tag', 'jss_id', 'location.building']

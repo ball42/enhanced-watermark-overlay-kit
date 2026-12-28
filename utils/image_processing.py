@@ -214,7 +214,7 @@ def overlay_font_size(img, overlay):
     bare size of older callers."""
     size_percent = overlay.get('size_percent')
     if size_percent:
-        return int(img.width * (size_percent / 100))
+        return max(1, int(img.width * (size_percent / 100)))
     return overlay.get('size', 24)
 
 
@@ -339,6 +339,76 @@ def add_text_overlays(img, text_overlays):
     return img
 
 
+def _overlay_target(img, overlay, orig_w, orig_h):
+    """The (width, height) an image overlay is resized to, or None to leave it
+    as it is (px integers or "%" strings; a missing side keeps the shape)."""
+    if 'width' not in overlay and 'height' not in overlay:
+        return None
+    raw_w = overlay.get('width')
+    raw_h = overlay.get('height')
+    w = parse_position(raw_w, img.width, default=None) if raw_w is not None else None
+    h = parse_position(raw_h, img.height, default=None) if raw_h is not None else None
+    if w and not h:
+        h = int(orig_h * (w / orig_w))
+    elif h and not w:
+        w = int(orig_w * (h / orig_h))
+    elif not w and not h:
+        w, h = orig_w, orig_h
+    return w, h
+
+
+# What an image overlay costs, in seconds, measured the same way: each pixel of
+# the file is decoded and converted (WEBP is far slower), a resize reads every
+# source pixel, makes an in-between picture as wide as the result and as tall
+# as the source, then the result, which is faded and pasted.
+_PER_OVERLAY = 1e-3
+_PER_DECODED_PIXEL = 8e-9
+_PER_WEBP_PIXEL = 40e-9
+_PER_RESIZE_SOURCE_PIXEL = 3e-9
+_PER_RESIZE_WIDENED_PIXEL = 5e-9
+_PER_RESIZE_RESULT_PIXEL = 10e-9
+_PER_PASTED_PIXEL = 2e-9
+
+
+def _image_seconds(img, overlay, path):
+    """One image overlay, judged from its file's header. A file that can't be
+    read costs nothing here; add_image_overlays names it."""
+    try:
+        with Image.open(path, formats=PHOTO_FORMATS) as overlay_img:
+            source_w, source_h = upright_size(overlay_img)
+            per_pixel = _PER_WEBP_PIXEL if overlay_img.format == 'WEBP' else _PER_DECODED_PIXEL
+    except Exception:
+        return 0
+    seconds = _PER_OVERLAY + per_pixel * source_w * source_h
+    try:
+        target = _overlay_target(img, overlay, source_w, source_h)
+    except Exception:  # skipped with a warning, after the decode
+        return seconds
+    w, h = target or (source_w, source_h)
+    if w <= 0 or h <= 0 or w * h > MAX_PHOTO_PIXELS:  # skipped, with a warning
+        return seconds
+    if target and target != (source_w, source_h):
+        seconds += (_PER_RESIZE_SOURCE_PIXEL * source_w * source_h
+                    + _PER_RESIZE_WIDENED_PIXEL * w * source_h
+                    + _PER_RESIZE_RESULT_PIXEL * w * h)
+    return seconds + _PER_PASTED_PIXEL * w * h
+
+
+def images_too_slow(img, image_overlays, upload_folder, limit):
+    """Whether drawing these image overlays on img would take more than limit
+    seconds."""
+    seconds = 0
+    for overlay in image_overlays:
+        name = os.path.basename(str(overlay.get('filename', '')))
+        path = os.path.join(upload_folder, name)
+        if not name or not os.path.isfile(path):
+            continue
+        seconds += _image_seconds(img, overlay, path)
+        if seconds > limit:
+            return True
+    return False
+
+
 def add_image_overlays(img, image_overlays, upload_folder, warnings=None):
     """Add image overlays to main image. Problems are appended to warnings
     (when given) so the UI can say which overlay was skipped and why."""
@@ -356,22 +426,10 @@ def add_image_overlays(img, image_overlays, upload_folder, warnings=None):
                 if overlay_img.mode != 'RGBA':
                     overlay_img = overlay_img.convert('RGBA')
                 
-                # Resize overlay if specified (supports px integers or "%" strings)
-                if 'width' in overlay or 'height' in overlay:
-                    raw_w = overlay.get('width')
-                    raw_h = overlay.get('height')
-                    orig_w, orig_h = overlay_img.width, overlay_img.height
-
-                    w = parse_position(raw_w, img.width, default=None) if raw_w is not None else None
-                    h = parse_position(raw_h, img.height, default=None) if raw_h is not None else None
-
-                    # Aspect-ratio preservation when only one dimension given
-                    if w and not h:
-                        h = int(orig_h * (w / orig_w))
-                    elif h and not w:
-                        w = int(orig_w * (h / orig_h))
-                    elif not w and not h:
-                        w, h = orig_w, orig_h
+                # Resize overlay if specified
+                target = _overlay_target(img, overlay, overlay_img.width, overlay_img.height)
+                if target:
+                    w, h = target
 
                     # Before the resize: its memory grows with the area.
                     if w * h > MAX_PHOTO_PIXELS:
