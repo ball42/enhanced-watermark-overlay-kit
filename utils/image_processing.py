@@ -177,11 +177,14 @@ def upright(img):
         return img
 
 
-def upright_size(img):
-    """(width, height) as shown, read from the header without decoding pixels."""
+def upright_size(img, decode=True):
+    """(width, height) as shown. A PNG may keep its EXIF after the pixels, and
+    Pillow decodes the whole picture to look there; decode=False reads only the
+    header."""
     width, height = img.size
     try:
-        orientation = img.getexif().get(EXIF_ORIENTATION)
+        exif = img.getexif() if decode else Image.Image.getexif(img)
+        orientation = exif.get(EXIF_ORIENTATION)
     except Exception:
         return width, height
     return (height, width) if orientation in QUARTER_TURNS else (width, height)
@@ -375,7 +378,7 @@ def _image_seconds(img, overlay, path):
     read costs nothing here; add_image_overlays names it."""
     try:
         with Image.open(path, formats=PHOTO_FORMATS) as overlay_img:
-            source_w, source_h = upright_size(overlay_img)
+            source_w, source_h = upright_size(overlay_img, decode=False)
             per_pixel = _PER_WEBP_PIXEL if overlay_img.format == 'WEBP' else _PER_DECODED_PIXEL
     except Exception:
         return 0
