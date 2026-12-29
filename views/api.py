@@ -15,7 +15,7 @@ from utils import heic
 from utils.image_processing import (
     resize_for_wallpaper, optimize_wallpaper_size,
     add_text_overlays, add_image_overlays,
-    add_background, add_watermark, images_too_slow, text_too_slow, upright, upright_size
+    add_background, add_watermark, as_srgb, images_too_slow, text_too_slow, upright_size
 )
 
 api_bp = Blueprint('api', __name__, url_prefix='/api')
@@ -341,12 +341,10 @@ def process_image():
     warnings = []  # problems the user should see, e.g. a skipped overlay
     try:
         with Image.open(input_path, formats=PHOTO_FORMATS) as base_img:
-            # Before anything else: a phone's portrait photo is stored sideways.
-            base_img = upright(base_img)
-            # Convert to RGBA for transparency support
-            if base_img.mode != 'RGBA':
-                base_img = base_img.convert('RGBA')
-            
+            # Before anything else: a phone's portrait photo is stored sideways,
+            # and a wide-gamut one has other numbers for the same colours.
+            base_img = as_srgb(base_img)
+
             result_img = base_img.copy()
             
             # Apply opacity (transparency)

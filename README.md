@@ -39,7 +39,7 @@ Both modes preview through `wallrender/`, or Pillow for the photo editor. `wallr
 
 ## Photo editor (`/`)
 
-- **Image upload** — JPG, PNG, GIF, BMP or WebP (16 MB at most), with drag and drop. On a Mac, iPhone photos (HEIC) too: macOS's `sips` converts them on the way in, and their location and other details are left out. Elsewhere EWOK says to save the photo as a JPEG first.
+- **Image upload** — JPG, PNG, GIF, BMP or WebP (16 MB at most), with drag and drop. On a Mac, iPhone photos (HEIC) too: macOS's `sips` converts them on the way in, and their location and other details are left out. Elsewhere EWOK says to save the photo as a JPEG first. A photo in another color profile (a Mac screenshot, Display P3) is converted to sRGB, so the preview and the download show the same colors, and a 16-bit grayscale PNG keeps its grays.
 - **Adjustments** — opacity, saturation, brightness, contrast, blur or sharpen, rotation and resize.
 - **Text overlays** — several overlays with position, size, color and effects (shadow, outline, glow). Click the preview to place one.
 - **Image overlays and watermarks** — corner or center positions, with adjustable opacity. A watermark is sized as a share of the image width, so one setting looks the same on a phone wallpaper and a 6K display.
