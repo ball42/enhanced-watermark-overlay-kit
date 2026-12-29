@@ -442,7 +442,7 @@ wheels = [
 
 [[package]]
 name = "wallrender"
-version = "0.15.3"
+version = "0.16.0"
 source = { editable = "wallrender" }
 dependencies = [
     { name = "pillow" },

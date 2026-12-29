@@ -17,6 +17,7 @@ warnings = lint(template, values, asset_resolver) # missing values, missing glyp
 - Every failure, whether from the template, the values or the assets, raises `TemplateError`, never another exception.
 - Rendering one template many times (a batch of devices, a preview after each edit)? Pass one `AssetCache()` as `cache=` to `render`, `render_with_report` or `render_with_lint`. Decoded assets and resized image layers are then reused across calls instead of decoded and resized again: a 2000 px logo over 200 devices costs one decode, not 200. Entries are keyed by a digest of the resolver's bytes, so a changed asset is decoded again; the cache is thread-safe and bounded (256 MB by default, least recently used out first). Assets the resolver returns as PIL images are not cached. Without a cache nothing changes (from 0.14.0).
 - A canvas that is opaque everywhere (a solid colour, or a photo with no transparency) is no longer composited over black at the end; the pixels are the same and a render is about twice as fast. A background with any transparency still renders black there (from 0.14.0).
+- Every picture is drawn as sRGB, and no render carries a colour profile (from 0.16.0). See **Colours** below for which pixels that changes.
 
 ## Preview from the command line
 
@@ -86,6 +87,15 @@ TEMPLATE may also be a `.brander.json` package, the one file EWOK's Download for
 
 - **Deterministic:** for a given Pillow version, the same template, values and assets always give the same pixels. Text uses Pillow's BASIC layout engine, the named instance of the bundled font that the layer's `weight` picks (Regular by default), and whole-pixel positions.
 - **Pinning:** pin Pillow exactly where byte-identical output across hosts matters.
+
+**Colours** (from 0.16.0). A render's numbers are sRGB, so a screen shows the photo and the template's own colours as designed.
+
+- **A picture with another colour profile** (a Mac screenshot or an iPhone photo in Display P3, a press's CMYK) is converted to sRGB when it is opened. Before, its numbers were used as they were and its profile went out with a render over it, which shifted the text and panel colours too.
+- **A 16-bit greyscale PNG** is drawn at its own levels. Before, every level above 255 of 65535 came out white.
+- **Everything else is the same pixels as 0.15.3**: text, panels, QR codes, pictures with no profile, and pictures whose profile is sRGB. A profile that is broken, over 4 MB or for another kind of picture is ignored.
+- No template field changed, so `required_version` does not ask for 0.16.0: an older copy still draws such a picture the old way, with no warning.
+
+Pillow's LittleCMS does the conversion (its wheels include it). Without it, pictures are drawn by their own numbers and a warning is logged.
 
 **Weight needs wallrender 0.12.0 or later.** Versions before 0.13.0 do not check unknown layer fields, so they render a `weight` layer as Regular with no warning. Vendor 0.12.0 or later into JAWA before templates that use `weight` go to devices.
 
