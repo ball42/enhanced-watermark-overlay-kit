@@ -3,14 +3,16 @@ Image processing utilities for EWOK
 Handles all image manipulation operations including resizing, overlays, backgrounds, and watermarks
 """
 
+import io
 import logging
 import math
 import os
 import re
 
-from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageChops, ImageOps
+from PIL import Image, ImageCms, ImageDraw, ImageFont, ImageEnhance, ImageChops, ImageOps
 
 from config import MAX_PHOTO_PIXELS, PHOTO_FORMATS
+from wallrender.render import MAX_PROFILE, _is_srgb, to_srgb
 
 logger = logging.getLogger(__name__)
 
@@ -188,6 +190,30 @@ def upright_size(img, decode=True):
     except Exception:
         return width, height
     return (height, width) if orientation in QUARTER_TURNS else (width, height)
+
+
+def says_srgb(profile):
+    """Whether a picture's colour profile is an sRGB one."""
+    if not isinstance(profile, bytes) or len(profile) > MAX_PROFILE:
+        return False
+    try:
+        source = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+        if source.profile.xcolor_space.strip() != 'RGB':
+            return False
+        return _is_srgb(ImageCms.buildTransform(source, ImageCms.createProfile('sRGB'), 'RGB', 'RGB'), 'RGB')
+    except (ImageCms.PyCMSError, ImportError, OSError, ValueError, TypeError):
+        return False
+
+
+def as_srgb(img):
+    """An opened picture upright, as the 8-bit sRGB RGBA pixels EWOK draws on
+    (wallrender's to_srgb). The result carries no profile, unless the picture
+    came with an sRGB one: that is still true, and its download is unchanged."""
+    profile = img.info.get('icc_profile')
+    img = to_srgb(upright(img))
+    if profile and says_srgb(profile):
+        img.info['icc_profile'] = profile
+    return img
 
 
 def parse_position(value, total, default=0):
@@ -377,6 +403,9 @@ def _overlay_target(img, overlay, orig_w, orig_h):
 _PER_OVERLAY = 1e-3
 _PER_DECODED_PIXEL = 8e-9
 _PER_WEBP_PIXEL = 40e-9
+# Only for a picture whose colour profile is not sRGB: as_srgb converts it.
+_PER_PROFILE_PIXEL = 13e-9
+_PER_CMYK_PROFILE_PIXEL = 33e-9
 _PER_RESIZE_SOURCE_PIXEL = 3e-9
 _PER_RESIZE_WIDENED_PIXEL = 5e-9
 _PER_RESIZE_RESULT_PIXEL = 10e-9
@@ -390,6 +419,9 @@ def _image_seconds(img, overlay, path):
         with Image.open(path, formats=PHOTO_FORMATS) as overlay_img:
             source_w, source_h = upright_size(overlay_img, decode=False)
             per_pixel = _PER_WEBP_PIXEL if overlay_img.format == 'WEBP' else _PER_DECODED_PIXEL
+            profile = overlay_img.info.get('icc_profile')
+            if profile and not says_srgb(profile):
+                per_pixel += _PER_CMYK_PROFILE_PIXEL if overlay_img.mode == 'CMYK' else _PER_PROFILE_PIXEL
     except Exception:
         return 0
     seconds = _PER_OVERLAY + per_pixel * source_w * source_h
@@ -435,10 +467,8 @@ def add_image_overlays(img, image_overlays, upload_folder, warnings=None):
             
         try:
             with Image.open(overlay_path, formats=PHOTO_FORMATS) as overlay_img:
-                overlay_img = upright(overlay_img)
-                if overlay_img.mode != 'RGBA':
-                    overlay_img = overlay_img.convert('RGBA')
-                
+                overlay_img = as_srgb(overlay_img)
+
                 # Resize overlay if specified
                 target = _overlay_target(img, overlay, overlay_img.width, overlay_img.height)
                 if target:
