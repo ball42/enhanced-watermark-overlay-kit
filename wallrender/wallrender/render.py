@@ -19,7 +19,7 @@ from typing import Any, Callable, Union
 
 import qrcode
 import qrcode.exceptions
-from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageStat, UnidentifiedImageError
+from PIL import Image, ImageChops, ImageCms, ImageDraw, ImageFont, ImageOps, ImageStat, UnidentifiedImageError
 
 from .roles import choose, resolve
 from .schema import MAX_PIXELS, MAX_QR, MAX_SIDE, MAX_TEXT, TemplateError, validate
@@ -165,8 +165,90 @@ def _check_size(asset_id: str, width: int, height: int) -> None:
         raise TemplateError([f"asset {asset_id!r} has an extreme aspect ratio ({width}x{height})"])
 
 
+MAX_PROFILE = 4 * 1024 * 1024  # bytes; a screen's profile is a few KB, a press's 1 to 3 MB
+SAME_AS_SRGB = 2  # levels of 255: sRGB profiles of different makers are 1 apart, the nearest other 9
+
+
+def _eight_bit(img: Image.Image) -> Image.Image:
+    """A 16-bit grey as 8-bit, by its high byte as Pillow reads 16-bit colour;
+    convert() alone would clip every level above 255 to white. A level that a
+    PNG marks see-through becomes an alpha channel, compared in 16 bits."""
+    if not img.mode.startswith("I"):  # "I" is what Pillow before 11 calls one
+        return img
+    clear = img.info.get("transparency")
+    if img.mode != "I;16":
+        img = img.convert("I").convert("I;16")
+    low, high = Image.frombytes("LA", img.size, img.tobytes()).split()  # low byte first
+    if not isinstance(clear, int):
+        return high
+    match = ImageChops.multiply(low.point([255 * (v == clear & 255) for v in range(256)]),
+                                high.point([255 * (v == clear >> 8) for v in range(256)]))
+    return Image.merge("LA", (high, ImageChops.invert(match)))
+
+
+def _is_srgb(transform: ImageCms.ImageCmsTransform, mode: str) -> bool:
+    """Whether a transform to sRGB leaves a spread of colours as they are."""
+    if mode == "L":
+        sample = Image.frombytes("L", (256, 1), bytes(range(256)))
+    else:
+        steps = range(0, 256, 17)
+        sample = Image.frombytes("RGB", (256, 16), bytes(v for r in steps for g in steps for b in steps
+                                                         for v in (r, g, b)))
+    change = ImageChops.difference(ImageCms.applyTransform(sample, transform), sample.convert("RGB"))
+    return max(high for _, high in change.getextrema()) <= SAME_AS_SRGB
+
+
+def _is_grey(rgba: Image.Image) -> bool:
+    """By its colours, not its mode: Pillow opens a 16-bit grey with alpha as RGBA."""
+    red, green, blue, _ = rgba.split()
+    return not any(ImageChops.difference(red, other).getextrema()[1] for other in (green, blue))
+
+
+def _from_profile(img: Image.Image, rgba: Image.Image, profile: Any) -> Image.Image | None:
+    """img's colours in sRGB, or None when they are to be read as they are: the
+    profile is sRGB, is broken, or is for another kind of picture."""
+    if not isinstance(profile, bytes) or len(profile) > MAX_PROFILE:
+        return None
+    try:
+        source = ImageCms.ImageCmsProfile(io.BytesIO(profile))
+        space = source.profile.xcolor_space.strip()
+        if space == "RGB" and img.mode != "CMYK":
+            pixels = rgba.convert("RGB")
+        elif space == "GRAY" and _is_grey(rgba):
+            pixels = rgba.getchannel("R")
+        elif space == "CMYK" and img.mode == "CMYK":
+            pixels = img
+        else:
+            return None
+        transform = ImageCms.buildTransform(source, ImageCms.createProfile("sRGB"), pixels.mode, "RGB")
+        if pixels.mode != "CMYK" and _is_srgb(transform, pixels.mode):
+            return None
+        return ImageCms.applyTransform(pixels, transform)
+    except (ImageCms.PyCMSError, OSError, ValueError, TypeError) as e:
+        logger.info("wallrender: colour profile not used: %s", e)
+        return None
+    except ImportError:  # a Pillow built without LittleCMS
+        logger.warning("wallrender: this Pillow cannot read colour profiles; colours may differ")
+        return None
+
+
+def to_srgb(img: Image.Image) -> Image.Image:
+    """An opened asset as the RGBA pixels that are drawn: sRGB, 8 bits, no
+    profile attached. A picture with no profile, or an sRGB one, keeps its numbers."""
+    profile = img.info.get("icc_profile")
+    img = _eight_bit(img)
+    rgba = img.convert("RGBA")
+    if profile:
+        colours = _from_profile(img, rgba, profile)
+        if colours is not None:
+            colours.putalpha(rgba.getchannel("A"))
+            rgba = colours
+    rgba.info.pop("icc_profile", None)
+    return rgba
+
+
 def _open(asset_id: str, data: AssetData) -> tuple[Image.Image, bool]:
-    """The asset as RGBA, and whether every pixel of it is opaque."""
+    """The asset as RGBA in sRGB, and whether every pixel of it is opaque."""
     # _check_size is the real bound; Pillow's global bomb check is only a
     # backstop, and its warning or error must not escape as a raw exception.
     with warnings.catch_warnings():
@@ -187,7 +269,7 @@ def _open(asset_id: str, data: AssetData) -> tuple[Image.Image, bool]:
             raise TemplateError([f"asset {asset_id!r} is too large"]) from e
     img = ImageOps.exif_transpose(img)
     opaque = not img.has_transparency_data
-    img = img.convert("RGBA")
+    img = to_srgb(img)
     if not opaque:
         opaque = img.getchannel("A").getextrema()[0] == 255  # an alpha channel that is all 255
     return img, opaque

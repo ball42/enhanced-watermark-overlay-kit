@@ -152,6 +152,10 @@
   const draftBody = () => ({ template: state.template, roleLabels: state.roleLabels,
     canvases: state.set ? state.set.canvases : null, active: state.set ? state.set.active : 0 });
 
+  // The design as it is now and its draft: what a download holds, for its
+  // version on the shelf. A copy, since an edit changes state in place.
+  const downloadOf = () => ({ id: draftId, body: JSON.parse(JSON.stringify(draftBody())) });
+
   // The same design, whichever tab wrote it.
   const sameDesign = (a, b) => JSON.stringify([a.template, a.canvases || null, a.roleLabels || {}])
     === JSON.stringify([b.template, b.canvases || null, b.roleLabels || {}]);
@@ -3733,44 +3737,71 @@
   const FLEET_MAX = 200;
   const FLEET_KEY = 'ewok-fleet';
   let fleet = [];
+  let fleetLines = []; // the line each device starts on in its file
   let fleetFileName = '';
   let fleetNote = ''; // said before each result, such as rows left out
 
-  // Rows of fields; quoted fields may hold commas, quotes ("") and newlines.
+  // The rows of a CSV that are not blank, each { line, fields } with the line
+  // it starts on in the file. A quoted field may hold commas, quotes ("") and
+  // newlines; a quote inside an unquoted field (Lobby 55" TV) is a character.
+  // openLine: where a quoted field starts that never ends, or that ends in the
+  // middle of a later line's text. The rows after it can't be told apart.
   function parseCsv(text) {
     const rows = [];
-    let row = [];
+    let fields = [];
     let field = '';
+    let line = 1;
+    let rowLine = 1;
+    let quoteLine = 1;
     let quoted = false;
+    let closed = false; // this field's quotes have ended
+    let openLine = null;
+    const endField = () => { fields.push(field); field = ''; closed = false; };
+    const endRow = () => {
+      endField();
+      if (fields.some((f) => f.trim())) rows.push({ line: rowLine, fields });
+      fields = [];
+    };
     for (let i = 0; i < text.length; i += 1) {
       const ch = text[i];
+      const newline = ch === '\n' || (ch === '\r' && text[i + 1] !== '\n');
       if (quoted) {
-        if (ch === '"' && text[i + 1] === '"') { field += '"'; i += 1; } else if (ch === '"') quoted = false;
-        else field += ch;
-      } else if (ch === '"') quoted = true;
-      else if (ch === ',') { row.push(field); field = ''; } else if (ch === '\n' || ch === '\r') {
-        if (ch === '\r' && text[i + 1] === '\n') i += 1;
-        row.push(field); rows.push(row); row = []; field = '';
-      } else field += ch;
+        if (ch !== '"') field += ch;
+        else if (text[i + 1] === '"') { field += '"'; i += 1; } else { quoted = false; closed = true; }
+      } else if (ch === '"' && !closed && !field.trim()) {
+        quoted = true;
+        quoteLine = line;
+      } else if (ch === ',') endField();
+      else if (newline) {
+        endRow();
+        rowLine = line + 1;
+      } else if (ch !== '\r') {
+        if (closed && ch.trim() && line > quoteLine && !openLine) openLine = quoteLine;
+        field += ch;
+      }
+      if (newline) line += 1;
     }
-    if (field || row.length) { row.push(field); rows.push(row); }
-    return rows.filter((r) => r.some((f) => f.trim()));
+    if (quoted && !openLine) openLine = quoteLine;
+    endRow();
+    return { rows, openLine };
   }
 
-  // Value objects from CSV text: the header row gives the keys, and a dotted
-  // key ("location.building") becomes a nested value.
+  // Value objects from CSV text, each with its line in the file: the header
+  // row gives the keys, and a dotted key ("location.building") becomes a
+  // nested value.
   function csvDevices(text) {
-    const [header, ...rows] = parseCsv(text.replace(/^﻿/, ''));
-    const keys = (header || []).map((k) => k.trim());
-    return rows.map((r) => {
+    const { rows: [header, ...rows], openLine } = parseCsv(text.replace(/^﻿/, ''));
+    const keys = (header ? header.fields : []).map((k) => k.trim());
+    const devices = rows.map(({ fields }) => {
       const values = {};
       keys.forEach((k, i) => {
         if (!k) return;
-        const v = (r[i] || '').trim();
+        const v = (fields[i] || '').trim();
         setPath(values, k, k === 'jss_id' && /^\d+$/.test(v) ? Number(v) : v);
       });
       return values;
     });
+    return { devices, lines: rows.map((r) => r.line), openLine };
   }
 
   function fleetStatus(text) {
@@ -3885,6 +3916,7 @@
     const run = { controller: new AbortController(), stopped: false };
     fleetRun = run;
     const devices = fleet;
+    const lines = fleetLines;
     const listId = fleetListId;
     const signature = fleetTemplate();
     const subject = JSON.parse(signature);
@@ -3910,7 +3942,8 @@
           const resp = await fetch('/api/template/preview-batch', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...subject, devices: devices.slice(start, start + FLEET_CHUNK), first: start + 1 }),
+            body: JSON.stringify({ ...subject, devices: devices.slice(start, start + FLEET_CHUNK),
+              first: start + 1, lines: lines.slice(start, start + FLEET_CHUNK) }),
             signal: run.controller.signal,
           });
           const body = await readJson(resp);
@@ -3923,7 +3956,7 @@
           readablePx = body.readable_px;
           if (body.canvases) canvases = body.canvases;
           body.results.forEach((r, i) => {
-            const result = { ...fleetResult(r), values: devices[start + i], row: start + i };
+            const result = { ...fleetResult(r), values: devices[start + i], row: lines[start + i] };
             result.issues = fleetIssues(result);
             results.push(result);
           });
@@ -4505,7 +4538,7 @@
   function fleetReport() {
     const header = ['row', 'device_name', 'building', 'result', 'problems', 'warnings'];
     const rows = [...fleetResults].sort((a, b) => a.row - b.row).map((r) => [
-      r.row + 2, // the CSV's own line number: the header is line 1
+      r.row, // the line it starts on in the CSV: the header is line 1
       typeof r.values.device_name === 'string' && r.values.device_name ? r.values.device_name : r.label,
       fleetBuilding(r) === 'No building' ? '' : fleetBuilding(r),
       r.warnings.length ? 'Needs attention' : 'Fit',
@@ -4600,7 +4633,7 @@
     $('#fleetRemember').checked = on;
     $('#fleetRememberState').textContent = on ? 'On' : 'Off';
     try {
-      if (on) localStorage.setItem(FLEET_KEY, JSON.stringify({ name: fleetFileName, devices: fleet }));
+      if (on) localStorage.setItem(FLEET_KEY, JSON.stringify({ name: fleetFileName, devices: fleet, lines: fleetLines }));
       else localStorage.removeItem(FLEET_KEY);
     } catch (err) {
       if (on) {
@@ -4615,6 +4648,9 @@
     const saved = rememberedFleet();
     if (!saved) return;
     fleet = saved.devices.slice(0, FLEET_MAX);
+    // A list kept before lines were: as if the file had no blank ones.
+    fleetLines = Array.isArray(saved.lines) && saved.lines.length === saved.devices.length
+      ? saved.lines.slice(0, FLEET_MAX) : fleet.map((_, i) => i + 2);
     fleetFileName = saved.name || 'a CSV';
     fleetNote = '';
     fleetListId += 1;
@@ -4637,6 +4673,7 @@
     $('#fleetForget').addEventListener('click', () => {
       setRemember(false);
       fleet = [];
+      fleetLines = [];
       $('#fleetRemembered').hidden = true;
       $('#fleetRememberRow').hidden = true;
       $('#fleetAutoRow').hidden = true;
@@ -4650,12 +4687,18 @@
       const file = e.target.files[0];
       e.target.value = '';
       if (!file) return;
-      const devices = csvDevices(await file.text());
+      const { devices, lines, openLine } = csvDevices(await file.text());
+      if (openLine) {
+        fleetStatus(`Not loaded: ${file.name} has a quote mark on line ${openLine} that is not closed, so the rows after it `
+          + "can't be told apart. Close it or take it out, then load the file again.");
+        return;
+      }
       if (!devices.length) {
         fleetStatus(`Not loaded: ${file.name} has no device rows under its header row.`);
         return;
       }
       fleet = devices.slice(0, FLEET_MAX);
+      fleetLines = lines.slice(0, FLEET_MAX);
       fleetFileName = file.name;
       fleetListId += 1;
       $('#fleetFitSay').replaceChildren();
@@ -4855,7 +4898,7 @@
     // A failure, including EWOK no longer running, is said in words.
     const exportVia = (url, ext, done) => async () => {
       const t = exportable();
-      const sent = draftBody(); // what the download holds, for its version on the shelf
+      const sent = downloadOf();
       let resp;
       let sha256 = null;
       try {
@@ -4891,7 +4934,7 @@
     // A set is one download: a template per canvas, the set to open again, and the assets.
     const setExport = async () => {
       const tset = exportableSet();
-      const sent = draftBody();
+      const sent = downloadOf();
       const file = `${slug(tset.name)}-set.zip`;
       try {
         const resp = await fetch('/api/template/set-export', {
@@ -4922,13 +4965,13 @@
         const tset = exportableSet();
         saveBlob(new Blob([JSON.stringify(tset, null, 2) + '\n'], { type: 'application/json' }), `${slug(tset.name)}.set.json`);
         dirty = false;
-        keepDownload(`${slug(tset.name)}.set.json`, null, draftBody());
+        keepDownload(`${slug(tset.name)}.set.json`, null, downloadOf());
         return;
       }
       const t = exportable();
       saveBlob(new Blob([JSON.stringify(t, null, 2) + '\n'], { type: 'application/json' }), `${slug(t.name)}.json`);
       dirty = false;
-      keepDownload(`${slug(t.name)}.json`, null, draftBody());
+      keepDownload(`${slug(t.name)}.json`, null, downloadOf());
     });
   }
 
@@ -5485,7 +5528,9 @@
     }
     noteShelf(id, (e) => ({ ...e, line: [...e.line.filter((r) => r !== rev), rev].slice(-LINE_MAX) }));
     const listed = readDraftList().find((x) => x.id === id);
-    const sent = { body, rev, seen: entry.line, at: listed ? listed.at : null };
+    // The save the shelf last confirmed is always named, however many revs since got no answer.
+    const seen = [...new Set([entry.rev, ...entry.line].filter(Boolean))];
+    const sent = { body, rev, seen, at: listed ? listed.at : null };
     const post = keepalive ? lastSave(id, sent) : jsonPost(sent, 'PUT');
     if (!post) return 'offline';
     noteCopy(id, rev, body, false);
@@ -5652,9 +5697,8 @@
   }
 
   // What was just downloaded becomes a numbered version of its card.
-  async function keepDownload(file, sha256, body) {
-    const id = draftId;
-    if (!id || theirs) return;
+  async function keepDownload(file, sha256, { id, body }) {
+    if (!id || (id === draftId && theirs)) return;
     await flushShelf();
     try {
       await fetch(cardUrl(id, '/versions'), jsonPost({ body, why: 'download', file, sha256 }));

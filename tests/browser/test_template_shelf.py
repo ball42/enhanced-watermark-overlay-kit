@@ -230,6 +230,70 @@ def test_with_ewok_away_the_draft_stays_and_reaches_disk_when_it_is_back(page):
     assert page.input_value("#tplName") == "Written offline"
 
 
+def edits_while_away(page, count):
+    """Edits that each get as far as a save, with EWOK not answering."""
+    page.route("**/api/template/shelf/**", lambda route: route.abort())
+    for n in range(count):
+        with page.expect_event("requestfailed", lambda r: "/api/template/shelf/" in r.url):
+            page.fill("#tplName", f"Away {n + 1}")
+            page.clock.fast_forward(800)  # past SHELF_DELAY
+    page.unroute("**/api/template/shelf/**")
+
+
+def test_many_edits_with_ewok_away_are_taken_when_it_is_back(page):
+    page.clock.install()
+    ready(page)
+    page.fill("#tplName", "Before")
+    page.clock.fast_forward(800)
+    saved(page)
+    edits_while_away(page, 25)
+    page.fill("#tplName", "Back again")
+    page.clock.fast_forward(800)
+    saved(page)
+    assert page.is_hidden("#draftConflict")
+    assert list(on_disk()) == ["Back again"]  # the same card, and no second one
+
+
+def test_a_change_made_elsewhere_during_many_edits_away_is_still_caught(page):
+    page.clock.install()
+    ready(page)
+    page.fill("#tplName", "Before")
+    page.clock.fast_forward(800)
+    saved(page)
+    edits_while_away(page, 25)
+    tid = page.evaluate("JSON.parse(sessionStorage.getItem('ewok-draft-tab')).id")
+    on_it = shelf.cards(config.TEMPLATE_SHELF_FOLDER)[0]["rev"]
+    shelf.save(config.TEMPLATE_SHELF_FOLDER, tid, body("From elsewhere"), "elsewhere1", [on_it], T0)
+    page.fill("#tplName", "Back again")
+    page.clock.fast_forward(800)
+    page.wait_for_selector("#draftConflict:not([hidden])")
+    assert list(on_disk()) == ["From elsewhere"]
+
+
+@pytest.mark.parametrize("button,route", [("#downloadPackage", "**/api/template/package"),
+                                          ("#downloadBundle", "**/api/template/export")])
+def test_a_downloads_version_is_the_design_as_it_was_at_the_click(page, button, route):
+    ready(page)
+    page.fill("#tplName", "As clicked")
+    saved(page)
+    held = []
+    page.route(route, lambda r: held.append(r))
+    if page.is_hidden(button):
+        page.click("#moreActions > summary")
+    with page.expect_request(route):
+        page.click(button)
+    page.wait_for_timeout(100)
+    page.fill("#tplName", "Changed meanwhile")
+    with page.expect_response("**/versions") as kept:
+        held[0].continue_()
+    assert kept.value.ok
+    tid = page.evaluate("JSON.parse(sessionStorage.getItem('ewok-draft-tab')).id")
+    versions = [v for v in shelf.versions(config.TEMPLATE_SHELF_FOLDER, tid) if v["why"] == "download"]
+    assert [v["name"] for v in versions] == ["As clicked"]
+    assert versions[0]["file"].startswith("as-clicked.")
+    assert list(on_disk()) == ["Changed meanwhile"]
+
+
 def test_designs_already_in_the_browser_move_to_disk(page):
     ready(page)
     page.evaluate("""() => {

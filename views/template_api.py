@@ -30,7 +30,7 @@ from wallrender import sets as wsets
 from wallrender.cli import SET_README, folder_assets, role_keys, stress_values
 from wallrender.devices import fit_warnings
 from wallrender.render import (LARGE_TEXT, MIN_FONT_PX, READABLE_MIN, _box_px, _fit_font, _lint_warnings,
-                               _over, _render, _rgba, _Session, worst_contrast)
+                               _over, _render, _rgba, _Session, to_srgb, worst_contrast)
 from wallrender.roles import resolve
 from wallrender.variables import substitute
 from wallrender.schema import ASSET_ID, MAX_PIXELS, MAX_SIDE, newer_than
@@ -378,8 +378,9 @@ def preview_batch():
     """Render one template for many devices (a CSV the designer loaded in the
     browser) and return a small thumbnail and the warnings for each. The
     values are used for this request only and never stored. The page sends
-    the list in chunks; `first` is the number of the chunk's first device, so
-    an unnamed one is still called by its row in the file.
+    the list in chunks, with the line each device starts on in the file
+    (`lines`), so an unnamed one is called by it; without `lines` they are
+    numbered from `first`.
 
     Send `set` instead of `template` to check every canvas of a template set:
     each device is rendered on each canvas, its warnings come back per canvas
@@ -397,6 +398,10 @@ def preview_batch():
     first = body.get("first", 1)
     if type(first) is not int or first < 1:
         return jsonify({"error": "first must be a whole number from 1."}), 400
+    lines = body.get("lines", list(range(first, first + len(devices))))
+    if not isinstance(lines, list) or len(lines) != len(devices) \
+            or not all(type(n) is int and n >= 1 for n in lines):
+        return jsonify({"error": "lines must be a whole number from 1 for each device."}), 400
     if has_set:
         problems = wsets.validate_set(body["set"])
         canvases = [] if problems else wsets.expand(body["set"])
@@ -405,12 +410,15 @@ def preview_batch():
         canvases = [{"template": body["template"]}]
     if problems:
         return jsonify({"problems": problems}), 400
-    readable = [math.ceil(READABLE_MIN * c["template"]["canvas"]["height"]) for c in canvases]
+    # Each canvas's readable text size. A template with no canvas size is as
+    # large as its background picture, so its first render says.
+    sizes = [c["template"].get("canvas") for c in canvases]
+    readable = [math.ceil(READABLE_MIN * size["height"]) if size else None for size in sizes]
     assets = folder_assets(_folder())
     results = []
     cpu_started = time.thread_time()
     try:
-        for n, values in enumerate(devices, first):
+        for n, values in zip(lines, devices):
             label = values.get("device_name") or values.get("serial_number") or f"Device {n}"
             checked, smallest, thumb, first_thumb = [], None, None, None
             for k, canvas in enumerate(canvases):
@@ -421,6 +429,8 @@ def preview_batch():
                                                             qrs=[], cache=ASSET_CACHE)
                 warnings = _lint_warnings(template, values, assets, image, missing, fits, hidden, qrs)
                 checked.append({"warnings": warnings, "kinds": [warning_kind(w) for w in warnings]})
+                if readable[k] is None:
+                    readable[k] = math.ceil(READABLE_MIN * image.height)
                 # Across canvases, the smallest text is the one furthest below
                 # its own canvas's readable size.
                 for f in fits:
@@ -469,28 +479,41 @@ def _layer_warns(template, values, assets, index):
     return any(re.match(rf"layer {index}:", w) and warning_kind(w) in NAME_KINDS for w in warnings)
 
 
+def _render_size(template, values, assets):
+    """(width, height) of a device's render: the canvas, or with none the
+    background picture, which can be the role's own."""
+    canvas = template.get("canvas")
+    if canvas:
+        return canvas["width"], canvas["height"]
+    resolved, _ = resolve(template, values)
+    return _Session(assets, ASSET_CACHE).asset(resolved["background"]["asset"]).size
+
+
 def _fit_layer(template, index, devices, assets):
     """The largest size (a step of the size field) at which this text layer
     prints every device's text without shrinking: wallrender's own fit
     measures each text, then a real render and lint confirm the tightest."""
     layer = template["layers"][index]
-    width, height = template["canvas"]["width"], template["canvas"]["height"]
-    _, _, bw, bh = _box_px(layer["box"], (width, height))
-    px = max(MIN_FONT_PX, round(layer["size"] * height))
     session = _Session(assets)
-    fitted = []
+    fitted = []  # (font px that fits, whether that is the set size, wallpaper height, values)
     for values in devices:
+        width, height = _render_size(template, values, assets)
+        _, _, bw, bh = _box_px(layer["box"], (width, height))
+        px = max(MIN_FONT_PX, round(layer["size"] * height))
         _, resolved = resolve(template, values)
         text = substitute(layer["text"], resolved)
         if text.strip():
             font, _ = _fit_font(session, text, px, bw, bh, MIN_FONT_PX, layer.get("align", "center"),
                                 layer.get("weight", "regular"))
-            fitted.append((round(font.size), values))
+            fitted.append((round(font.size), round(font.size) >= px, height, values))
+    # Tightest first, as a share of the height: one size has to do for all.
+    fitted.sort(key=lambda f: f[0] / f[2])
+    if fitted:
+        height = fitted[0][2]
     result = {"index": index, "from": layer["size"], "readable_px": math.ceil(READABLE_MIN * height)}
-    if not fitted or min(p for p, _ in fitted) >= px:
+    if all(fits for _, fits, _, _ in fitted):
         return {**result, "size": layer["size"], "changed": False, "fits": True}
-    fitted.sort(key=lambda f: f[0])
-    tightest = [v for _, v in fitted[:FIT_CHECKS]]
+    tightest = [v for _, _, _, v in fitted[:FIT_CHECKS]]
     size = math.floor(fitted[0][0] / height * SIZE_STEP) / SIZE_STEP
     for _ in range(4):  # hinting can leave a pixel over; step down and look again
         if round(size * height) < result["readable_px"]:
@@ -944,6 +967,7 @@ def serve_asset(asset_id):
 # exports still read the original.
 THUMBS = ".thumbs"
 THUMB_SIDE = 96
+THUMB_MADE = "srgb"  # in each name, so one made before pictures were drawn as sRGB is made again
 THUMB_JPEG_QUALITY = 85
 
 
@@ -951,9 +975,11 @@ def _make_thumb(path):
     """(bytes, extension) of an image file's thumbnail."""
     with Image.open(path, formats=tuple(FORMATS)) as img:
         img.draft("RGB", (THUMB_SIDE * 2, THUMB_SIDE * 2))  # JPEG: decode at a fraction of full size
-        thumb = ImageOps.exif_transpose(img)  # as wallrender draws it
+        thumb = ImageOps.exif_transpose(img)
     alpha = thumb.mode in ("RGBA", "LA", "PA") or "transparency" in thumb.info
-    thumb = thumb.convert("RGBA" if alpha else "RGB")
+    thumb = to_srgb(thumb)  # as wallrender draws it
+    if not alpha:
+        thumb = thumb.convert("RGB")
     thumb.thumbnail((THUMB_SIDE, THUMB_SIDE), Image.LANCZOS)
     buffer = io.BytesIO()
     if alpha:
@@ -968,7 +994,7 @@ def _thumb_path(asset_id, path):
     folder = os.path.join(_folder(), THUMBS)
     os.makedirs(folder, exist_ok=True)
     stat = os.stat(path)
-    key = f"{asset_id}.{stat.st_mtime_ns}-{stat.st_size}"
+    key = f"{asset_id}.{stat.st_mtime_ns}-{stat.st_size}-{THUMB_MADE}"
     for ext in ("png", "jpg"):
         cached = os.path.join(folder, f"{key}.{ext}")
         if os.path.isfile(cached):
