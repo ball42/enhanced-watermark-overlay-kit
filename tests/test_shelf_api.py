@@ -1,6 +1,7 @@
 """The shelf's API (views/shelf_api.py), under /api/template/shelf."""
 
 import io
+import json
 import os
 
 import pytest
@@ -175,12 +176,35 @@ def test_bring_back_onto_a_newer_card_is_409(client):
     assert client.get(f"{URL}/a1-x").get_json()["body"]["template"]["name"] == "Newer"
 
 
-def test_match_names_the_card_with_the_same_design(client):
-    put(client)
-    found = client.post(f"{URL}/match", json={"body": body()}).get_json()
-    assert found["id"] == "a1-x" and found["rev"] == "r1" and found["at"]
-    assert client.post(f"{URL}/match", json={"body": body("Other")}).get_json() == {"id": None}
-    assert client.post(f"{URL}/match", json={"body": 3}).status_code == 400
+def open_file(client, data, name="kiosk.json", **form):
+    return client.post("/api/template/import", data={"file": (io.BytesIO(data), name), **form},
+                       content_type="multipart/form-data")
+
+
+def test_opening_a_file_makes_its_card_once(client):
+    data = json.dumps(body()["template"]).encode()
+    first = open_file(client, data).get_json()
+    assert first["design"] == body() and first["card"]["there"] is False
+    on_disk = client.get(f"{URL}/{first['card']['id']}").get_json()
+    assert on_disk["body"] == body() and on_disk["rev"] == first["card"]["rev"]
+    again = open_file(client, data).get_json()
+    assert again["card"] == dict(first["card"], there=True)
+    assert len(client.get(URL).get_json()["templates"]) == 1
+
+
+def test_a_file_that_does_not_open_makes_no_card(client):
+    assert open_file(client, b'{"layers": 3}').status_code == 400
+    assert client.get(URL).get_json()["templates"] == []
+
+
+def test_a_file_opens_though_the_shelf_cannot_be_written(client, monkeypatch):
+    def full(*args, **kw):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(shelf, "save", full)
+    answer = open_file(client, json.dumps(body()["template"]).encode())
+    assert answer.status_code == 200
+    assert answer.get_json()["card"] is None and answer.get_json()["design"] == body()
 
 
 def test_another_site_can_not_read_or_write_the_shelf(client):

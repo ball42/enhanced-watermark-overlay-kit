@@ -106,10 +106,19 @@ def check_body(body):
     return kept
 
 
+def _as_the_page_writes(value):
+    """The same JSON with whole numbers as JavaScript writes them: 1.0 is 1."""
+    if isinstance(value, dict):
+        return {key: _as_the_page_writes(v) for key, v in value.items()}
+    if isinstance(value, list):
+        return [_as_the_page_writes(v) for v in value]
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
 def design(body):
-    """A digest of what is drawn: the same for one design whichever tab wrote it."""
-    text = json.dumps([body["template"], body.get("canvases") or None, body.get("roleLabels") or {}],
-                      sort_keys=True, separators=(",", ":"))
+    """A digest of what is drawn: the same for one design whichever tab, or file, it came from."""
+    drawn = [body["template"], body.get("canvases") or None, body.get("roleLabels") or {}]
+    text = json.dumps(_as_the_page_writes(drawn), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
@@ -441,6 +450,19 @@ def match(folder, body):
         if doc and design(doc["body"]) == wanted:
             return tid
     return None
+
+
+def adopt(folder, body, now):
+    """The card of a design opened from a file: the one that already holds it
+    (there is True), else a new one. Its id, rev and time."""
+    with LOCK:  # so one file opened twice at once makes one card
+        tid = match(folder, body)
+        there = tid is not None
+        if not there:
+            tid = new_rev(now)
+            save(folder, tid, body, new_rev(now), [], now)
+        doc = read(folder, tid)
+        return {"id": tid, "rev": doc["rev"], "at": doc["at"], "there": there}
 
 
 # Remove: 30 days in the shelf's trash

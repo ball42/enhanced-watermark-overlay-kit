@@ -82,18 +82,6 @@ def list_shelf():
     return jsonify({"templates": shelf.cards(_folder()), "removed": shelf.removed(_folder())})
 
 
-@shelf_bp.route("/match", methods=["POST"])
-def match():
-    """Which card already holds this design, so opening a file twice lands on one card."""
-    body = _json_body()
-    try:
-        tid = shelf.match(_folder(), body.get("body") if isinstance(body, dict) else None)
-    except shelf.Refused as err:
-        return jsonify({"error": str(err)}), 400
-    doc = shelf.read(_folder(), tid) if tid else None
-    return jsonify({"id": tid, "rev": doc["rev"], "at": doc["at"]} if doc else {"id": None})
-
-
 @shelf_bp.route("/<tid>", methods=["GET"])
 def open_template(tid):
     doc = shelf.read(_folder(), tid)

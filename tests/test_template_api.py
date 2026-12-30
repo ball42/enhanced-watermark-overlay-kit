@@ -227,7 +227,8 @@ def test_export_then_import_round_trips(client, app, tmp_path):
 def test_import_a_plain_json_template(client):
     resp = import_file(client, json.dumps(TEMPLATE).encode(), "t.json")
     assert resp.status_code == 200
-    assert resp.get_json() == {"template": TEMPLATE, "assets": []}
+    body = resp.get_json()
+    assert body["template"] == TEMPLATE and body["assets"] == []
 
 
 @pytest.mark.parametrize("data", [b"{not json", b"[1, 2]", json.dumps({"schema_version": 3}).encode()])

@@ -7,10 +7,12 @@ asset ids follow wallrender's pattern, and only PNG and JPEG are kept.
 """
 
 import base64
+import copy
 import functools
 import hashlib
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -34,9 +36,10 @@ from wallrender.render import (LARGE_TEXT, MIN_FONT_PX, READABLE_MIN, _box_px, _
 from wallrender.roles import resolve
 from wallrender.variables import substitute
 from wallrender.schema import ASSET_ID, MAX_PIXELS, MAX_SIDE, newer_than
-from utils import color_vision, heic, photo_details
+from utils import color_vision, heic, photo_details, shelf
 from utils.pillow_target import pillow_check
 
+logger = logging.getLogger(__name__)
 template_bp = Blueprint("template_api", __name__, url_prefix="/api/template")
 
 FORMATS = {"PNG": "png", "JPEG": "jpg"}
@@ -1382,6 +1385,44 @@ def _os_litter(path):
 
 
 @template_bp.route("/import", methods=["POST"])
+def import_file():
+    """Open a file: what it holds, as the design the page shows, and its card
+    on the shelf. The card is made here, not by the page, so a tab closed at
+    once has nothing left to send: a browser would drop a large design."""
+    response = import_bundle()
+    if isinstance(response, tuple):
+        return response  # not opened: no card
+    body = response.get_json()
+    body["design"] = _as_design(body["template"], body.get("set"))
+    try:
+        body["card"] = shelf.adopt(config.TEMPLATE_SHELF_FOLDER, body["design"], int(time.time() * 1000))
+    except (shelf.Refused, OSError):  # it still opens; the page keeps it, tries the shelf itself and says so
+        logger.exception("an opened file was not put on the shelf")
+        body["card"] = None
+    return jsonify(body)
+
+
+def _as_design(template, tset):
+    """An opened file in the shape the page and the shelf keep. Anything a set
+    places on its first canvas becomes the design itself, so the first canvas
+    never has boxes of its own."""
+    canvases = None
+    if tset:
+        template = copy.deepcopy(tset["template"])
+        first, *rest = copy.deepcopy(tset["canvases"])
+        template["canvas"] = dict(first["canvas"])
+        if first.get("background"):
+            template["background"] = first["background"]
+        for index, fields in (first.get("layers") or {}).items():
+            template["layers"][int(index)].update(fields)
+        if tset.get("name") and not template.get("name"):
+            template["name"] = tset["name"]
+        if rest:
+            canvases = [{**{k: first[k] for k in ("id", "label", "canvas") if k in first}, "layers": {}},
+                        *({**c, "layers": c.get("layers") or {}} for c in rest)]
+    return {"template": template, "roleLabels": {}, "canvases": canvases, "active": 0}
+
+
 def import_bundle():
     # Open takes what Download .zip makes, which can be over the app's 16 MB.
     request.max_content_length = MAX_BUNDLE_BYTES
