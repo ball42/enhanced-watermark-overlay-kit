@@ -382,13 +382,16 @@
     : 'Start a new template? The current design is not saved unless you downloaded it.');
 
   // The form moves to another design (New template, Open): this one stays a
-  // draft of its own, and the next edit starts a new one.
+  // draft of its own, and the next edit starts a new one. An edit still
+  // waiting for its save goes to the shelf now.
   function leaveDraft() {
+    if (currentKept() && unsaved(draftId)) left.add(draftId);
     draftId = null;
     draftRev = null;
     settleTheirs();
     rememberTab();
     queueShelf();
+    sendLeft();
   }
 
   function settleTheirs() {
@@ -5394,9 +5397,12 @@
   const FIRST_REV = 'r0'; // for a draft from before drafts had revs
   const KEEPALIVE_MAX = 60 * 1024; // bytes; a browser drops a closing page's request past 64 KB
   const shelfMem = {}; // the same as SHELF_KEY, for a browser that keeps nothing
-  // What the disk may hold of this tab's design, as { rev, text }: the save it
-  // confirmed, then the ones sent since. A closing tab sends its changes to these.
-  let onDisk = { id: null, copies: [] };
+  // What the disk may hold of this tab's design, and of those in left, by id, as
+  // [{ rev, text }]: the save it confirmed, then the ones sent since. A closing
+  // tab sends its changes to these.
+  const onDisk = new Map();
+  const left = new Set(); // designs this tab moved on from before the shelf confirmed their last edit
+  let leftTimer = null;
   let shelfSending = false; // a save of this tab's design has no answer yet
   let shelfTimer = null;
   let shelfBusy = Promise.resolve(); // one request to the shelf at a time
@@ -5436,9 +5442,10 @@
   }
 
   function noteCopy(id, rev, body, isConfirmed) {
-    if (id !== draftId) return;
-    const [first, ...later] = onDisk.id === id && !isConfirmed ? onDisk.copies.filter((c) => c.rev !== rev) : [];
-    onDisk = { id, copies: [...(first ? [first] : []), ...later.slice(-1), { rev, text: JSON.stringify(body) }] };
+    [...onDisk.keys()].forEach((k) => { if (k !== draftId && !left.has(k)) onDisk.delete(k); });
+    if (id !== draftId && !left.has(id)) return;
+    const [first, ...later] = isConfirmed ? [] : (onDisk.get(id) || []).filter((c) => c.rev !== rev);
+    onDisk.set(id, [...(first ? [first] : []), ...later.slice(-1), { rev, text: JSON.stringify(body) }]);
   }
 
   // The steps from one JSON value to another, for shelf.save_changes: set or
@@ -5479,7 +5486,7 @@
     const whole = jsonPost(sent, 'PUT');
     if (fits(whole)) return whole;
     const now = JSON.parse(JSON.stringify(sent.body));
-    const from = (onDisk.id === id ? onDisk.copies : [])
+    const from = (onDisk.get(id) || [])
       .map((c) => ({ rev: c.rev, changes: changesTo(JSON.parse(c.text), now) }));
     const post = jsonPost({ rev: sent.rev, from }, 'PATCH');
     return from.length && fits(post) ? post : null;
@@ -5625,7 +5632,7 @@
     // A closing tab could send neither the whole of a large design nor changes
     // to a copy never sent, so the first save of one doesn't wait. (A letter
     // is up to three bytes, and the revs go along: hence the quarter.)
-    const sentBefore = onDisk.id === draftId && onDisk.copies.length > 0;
+    const sentBefore = onDisk.has(draftId);
     const wait = sentBefore || JSON.stringify(draftBody()).length < KEEPALIVE_MAX / 4;
     shelfTimer = setTimeout(flushShelf, wait ? SHELF_DELAY : 0);
   }
@@ -5645,6 +5652,26 @@
       if (outcome === 'offline' && !shelfTimer) shelfTimer = setTimeout(flushShelf, SHELF_RETRY);
     }).catch(() => {});
     return shelfBusy;
+  }
+
+  // A design left before its last edit was confirmed, and not removed or opened here again since.
+  const leftUnsaved = (id) => id !== draftId && readDraftList().some((d) => d.id === id) && unsaved(id);
+
+  // Send those, one at a time behind any save on its way, until EWOK has answered for each.
+  function sendLeft() {
+    clearTimeout(leftTimer);
+    leftTimer = null;
+    if (!left.size) return;
+    shelfBusy = shelfBusy.then(async () => {
+      for (const id of [...left]) {
+        if (leftUnsaved(id) && await pushShelf(id) === 'offline') {
+          clearTimeout(leftTimer);
+          leftTimer = setTimeout(sendLeft, SHELF_RETRY);
+          return;
+        }
+        left.delete(id);
+      }
+    }).catch(() => {});
   }
 
   // Every other design this browser holds that the shelf has not confirmed.
@@ -6268,10 +6295,12 @@
       $('#newTemplate').click();
     });
     // A tab closed inside SHELF_DELAY of its last edit, or before the answer
-    // to a save that closing cuts off: send it on the way out.
+    // to a save that closing cuts off: send it on the way out, and that of a
+    // design left just before.
     // The draft holds it either way, and the next page load sends what is not confirmed.
     window.addEventListener('pagehide', () => {
       if ((shelfTimer || shelfSending) && draftId && shelfOutcome !== 'offline') pushShelf(draftId, true);
+      left.forEach((id) => { if (leftUnsaved(id)) pushShelf(id, true); });
     });
   }
 
