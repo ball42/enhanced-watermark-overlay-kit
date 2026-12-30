@@ -203,6 +203,25 @@ def test_a_set_zip_asks_before_replacing_a_library_asset(client):
     assert kept["kept"] == ["logo"] and kept["set"]["canvases"][1]["id"] == "ipad-square"
 
 
+def test_an_opened_set_is_one_design_on_the_shelf(client):
+    """What the file places on its first canvas becomes the design itself, so
+    the first canvas has no boxes of its own."""
+    tset = kiosk_set({"x": 0.78, "y": 0.76, "w": 0.17, "h": 0.17})
+    moved = {"x": 0.2, "y": 0.2, "w": 0.6, "h": 0.05}
+    tset["canvases"][0]["layers"] = {"1": {"box": moved}}
+    tset["canvases"][0]["background"] = {"color": "#112233"}
+    answer = import_file(client, json.dumps(tset).encode(), "kiosk.set.json").get_json()
+    design = answer["design"]
+    first, ipad = design["canvases"]
+    assert first["layers"] == {} and "background" not in first
+    assert ipad == tset["canvases"][1]
+    assert design["template"]["layers"][1]["box"] == moved
+    assert design["template"]["background"] == {"color": "#112233"}
+    assert design["template"]["canvas"] == first["canvas"] == tset["canvases"][0]["canvas"]
+    assert answer["set"] == tset  # the file's own set is as it was
+    assert client.get(f"/api/template/shelf/{answer['card']['id']}").get_json()["body"] == design
+
+
 def test_the_page_offers_the_set_canvases(client):
     html = client.get("/template").get_data(as_text=True)
     start = html.index('id="setCanvases">') + len('id="setCanvases">')

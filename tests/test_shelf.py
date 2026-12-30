@@ -249,6 +249,26 @@ def test_match_finds_the_card_with_the_same_design(folder):
     assert shelf.match(folder, body("Three")) is None
 
 
+def test_match_reads_a_whole_number_the_way_the_browser_writes_it(folder):
+    """A file may say 1.0 where the page, saving the same design, says 1."""
+    typed, saved = body("One"), body("One")
+    typed["template"]["layers"][0]["box"] = {"x": 0.0, "y": 0.5, "w": 1.0, "h": 0.25}
+    saved["template"]["layers"][0]["box"] = {"x": 0, "y": 0.5, "w": 1, "h": 0.25}
+    shelf.save(folder, "a1", saved, "r1", [], T0)
+    assert shelf.match(folder, typed) == "a1"
+
+
+def test_adopt_makes_a_card_once(folder):
+    first = shelf.adopt(folder, body("One"), T0)
+    assert first["there"] is False and first["at"] == T0
+    assert shelf.read(folder, first["id"])["rev"] == first["rev"]
+    again = shelf.adopt(folder, body("One"), T0 + 5)
+    assert again == dict(first, there=True)
+    assert len(shelf.cards(folder)) == 1
+    with pytest.raises(shelf.Refused):
+        shelf.adopt(folder, 3, T0)
+
+
 def test_a_current_whose_rev_is_not_a_rev_is_not_read(folder):
     shelf.save(folder, "a1", body(), "r1", [], T0)
     path = os.path.join(folder, "a1", "current.json")

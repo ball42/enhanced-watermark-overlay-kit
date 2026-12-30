@@ -2418,20 +2418,6 @@
     return setFile(exportable(), keep);
   }
 
-  // A set as opened: anything the file places on its first canvas becomes
-  // the design itself, so the first canvas never has boxes of its own.
-  function loadedSet(tset) {
-    const t = clone(tset.template);
-    const [first, ...rest] = tset.canvases;
-    t.canvas = { ...first.canvas };
-    if (first.background) t.background = clone(first.background);
-    Object.entries(first.layers || {}).forEach(([i, fields]) => Object.assign(t.layers[i], clone(fields)));
-    if (tset.name && !t.name) t.name = tset.name;
-    const canvases = [{ id: first.id, label: first.label, canvas: { ...first.canvas }, layers: {} },
-      ...rest.map((c) => ({ ...clone(c), layers: clone(c.layers || {}) }))];
-    return { template: t, canvases };
-  }
-
   function canAdd() {
     if (!state.template.canvas) return 'Pick a canvas size first: a set lays each canvas out from it.';
     if (state.set && state.set.canvases.length >= SET_CANVASES.max) return `A set holds at most ${SET_CANVASES.max} canvases.`;
@@ -4860,6 +4846,7 @@
       if (!untouched() && !replaceConfirm()) return;
       let body;
       try {
+        await flushShelf(); // the design on screen first, so the file is matched with its card as it is now
         const sent = await postImport(file);
         const resp = sent.resp;
         body = sent.body;
@@ -4873,12 +4860,8 @@
         return;
       }
       leaveDraft();
-      if (body.set) {
-        const opened = loadedSet(body.set);
-        loadTemplate(opened.template, {}, opened.canvases, 0);
-      } else {
-        loadTemplate(body.template);
-      }
+      const card = takeCard(body);
+      loadTemplate(body.design.template, {}, body.design.canvases, 0);
       const newIds = body.assets.filter((id) => !(body.replaced || []).includes(id));
       const added = newIds.length ? ` Added assets: ${newIds.join(', ')}.` : '';
       const replacedIds = body.replaced || [];
@@ -4888,8 +4871,7 @@
       const skipped = body.skipped && body.skipped.length ? ` Skipped: ${body.skipped.join('; ')}.` : '';
       const what = body.set ? ` A set of ${body.set.canvases.length} canvases: `
         + `${body.set.canvases.map((c) => c.label).join(', ')}.` : '';
-// Opening a file makes a card on the shelf, once.
-      const there = await adoptOpened() ? ' It is already on the shelf, so this is that template.' : '';
+      const there = card && card.there ? ' It is already on the shelf, so this is that template.' : '';
       ioStatus(`Opened ${file.name}.${what}${added}${replaced}${kept}${skipped}${there}`, replacedIds.length ? {
         text: 'Undo', label: `Put back the library's ${inWords(replacedIds)}`, run: () => undoReplace(replacedIds),
       } : null);
@@ -5490,7 +5472,8 @@
   // The save of a closing tab: the whole design while it is small enough,
   // else only its changes since each copy the disk may hold. The shelf uses
   // those made from the copy it has, so an older tab never lands on a newer
-  // save. Null when neither fits: the draft is sent at the next page load.
+  // save. Null when neither fits (queueShelf() and Open leave little room for
+  // that): the draft is sent at the next page load.
   function lastSave(id, sent) {
     const fits = (post) => new Blob([post.body]).size <= KEEPALIVE_MAX;
     const whole = jsonPost(sent, 'PUT');
@@ -5639,7 +5622,12 @@
       return;
     }
     sayShelfState(shelfOutcome === 'offline' ? 'offline' : 'saving');
-    shelfTimer = setTimeout(flushShelf, SHELF_DELAY);
+    // A closing tab could send neither the whole of a large design nor changes
+    // to a copy never sent, so the first save of one doesn't wait. (A letter
+    // is up to three bytes, and the revs go along: hence the quarter.)
+    const sentBefore = onDisk.id === draftId && onDisk.copies.length > 0;
+    const wait = sentBefore || JSON.stringify(draftBody()).length < KEEPALIVE_MAX / 4;
+    shelfTimer = setTimeout(flushShelf, wait ? SHELF_DELAY : 0);
   }
 
   // Send this tab's design now. Resolves when the shelf has answered.
@@ -5705,30 +5693,18 @@
     } catch (err) { /* the download itself worked; the shelf keeps the design either way */ }
   }
 
-  // An opened file becomes a card, or lands on the card that already holds
-  // the same design. True when it was there already.
-  async function adoptOpened() {
-    try {
-      const resp = await fetch(SHELF_URL + '/match', jsonPost({ body: draftBody() }));
-      const found = resp.ok ? await readJson(resp) : {};
-      if (found.id && found.id !== draftId) {
-        const made = draftId; // loading the file into the form began a draft of its own
-        draftId = found.id;
-        draftRev = found.rev;
-        keepLocal(found.id, { ...draftBody(), rev: found.rev }, found.at);
-        if (made) {
-          try {
-            writeLists(readDraftList().filter((d) => d.id !== made), readRemoved());
-            localStorage.removeItem(draftKey(made));
-          } catch (err) { /* storage blocked: there was no draft to drop */ }
-          noteShelf(made, () => null);
-        }
-        rememberTab();
-        queueShelf();
-        return true;
-      }
-    } catch (err) { /* EWOK away: it stays a draft, and becomes a card when EWOK is back */ }
-    return false;
+  // EWOK put an opened file on the shelf as it read it, or found the card that
+  // already holds the design: this tab's design is that card from the start.
+  // Null when there is none, and the design begins a draft of its own.
+  function takeCard({ card, design }) {
+    if (!card) return null;
+    // A copy here that the shelf has not taken gets a card of its own, so this one is not written over it.
+    if (readDraft(card.id) && !confirmed(card.id) && !forkDraft(card.id)) return null;
+    draftId = card.id;
+    draftRev = card.rev;
+    keepLocal(card.id, { ...design, rev: card.rev }, card.at);
+    rememberTab();
+    return card;
   }
 
   // ── The shelf, as cards: Open ──────────────────────
