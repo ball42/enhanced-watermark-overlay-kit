@@ -655,8 +655,8 @@ def _trashed_path(asset_id, folder=None):
     return copies[0] if copies else None
 
 
-def _to_trash(path, folder):
-    """Move a library file into a trash slot under a new stamp, so earlier
+def _trash_place(path, folder):
+    """Where a library file goes in a trash slot: under a new stamp, so earlier
     copies of the same id stay there too until their 30 days are up. The
     stamp is the date those count from; the file keeps its own."""
     asset_id, ext = os.path.splitext(os.path.basename(path))
@@ -666,7 +666,50 @@ def _to_trash(path, folder):
         if not os.path.exists(kept):
             break
         stamp += 1
-    shutil.move(path, kept)
+    return kept
+
+
+def _to_trash(path, folder):
+    shutil.move(path, _trash_place(path, folder))
+
+
+def _copy_to_trash(path, folder):
+    """The same, with the file left in the library too. The copy's path."""
+    kept = _trash_place(path, folder)
+    partial = f"{kept}.part"
+    try:
+        shutil.copy2(path, partial)
+        os.replace(partial, kept)
+    finally:
+        if os.path.exists(partial):
+            os.remove(partial)
+    return kept
+
+
+def _take_place(source, asset_id):
+    """Rename source, a whole file, to be the asset of this id; what was there
+    goes to the trash's replaced slot. The id has a file at every step, and
+    when one fails the library is as it was. Hold LIBRARY."""
+    path = os.path.join(_folder(), asset_id + os.path.splitext(source.removesuffix(".part"))[1])
+    # A file of the other type goes after the new one is in. Usually there is
+    # one file or none; a crash between the two steps leaves both.
+    others = [other for ext in EXTENSIONS
+              if (other := os.path.join(_folder(), f"{asset_id}.{ext}")) != path and os.path.isfile(other)]
+    kept = _copy_to_trash(path, _replaced()) if os.path.isfile(path) else None
+    try:
+        os.replace(source, path)
+    except OSError:
+        if kept:
+            _remove(kept)  # still in the library, so not replaced
+        raise
+    try:
+        for other in others:
+            _to_trash(other, _replaced())
+    except OSError:
+        if not kept:
+            os.replace(path, source)
+        raise
+    return path
 
 
 def _trash_copies():
@@ -850,14 +893,12 @@ def _store_asset(asset_id, data):
                 _write_over(old, data)
             return info, None
         _empty_trash()
-        # Whole on disk before the old one moves, so a full disk loses neither.
+        # Whole on disk before it takes the old one's place, so a full disk loses neither.
         partial = f"{path}.part"
         try:
             with open(partial, "wb") as handle:
                 handle.write(data)
-            if old:
-                _to_trash(old, _replaced())
-            os.replace(partial, path)
+            _take_place(partial, asset_id)
         finally:
             if os.path.exists(partial):
                 os.remove(partial)
@@ -1118,7 +1159,7 @@ def serve_trash_thumb(slot, name):
 @_library_change
 def restore_copy(slot, name):
     """Put one copy back in the library. When its id is in use, ?swap=yes
-    moves the asset there now to the trash first; without it nothing changes."""
+    moves the asset there now to the trash; without it nothing changes."""
     _empty_trash()
     found = _trash_item(slot, name)
     if not found:
@@ -1128,7 +1169,7 @@ def restore_copy(slot, name):
     if current and request.args.get("swap") != "yes":
         return jsonify({"error": f"Not restored: a newer {asset_id} is in the library."}), 409
     if current:
-        _to_trash(current, _replaced())
+        return jsonify(_image_info(asset_id, _take_place(kept, asset_id)))
     return _put_back(kept, asset_id)
 
 
