@@ -329,27 +329,122 @@
     } catch (err) { /* storage full or blocked: they stay under Recently removed */ }
   }
 
-  // The draft this tab starts on: its own after a reload, the newest in a
-  // new tab, none when its last New template was not edited yet.
-  function startingDraft() {
+  // forkDraft() in another tab gives a design another id and leaves its rev,
+  // which no other design has: that is how a tab finds its own again.
+  function forkedTo(id, rev) {
+    const now = rev && readDraftList().find((d) => d.id !== id && (readDraft(d.id) || {}).rev === rev);
+    return now ? now.id : null;
+  }
+
+  // The design a reloaded tab was on, when this browser holds it.
+  function ownDraft(tab) {
+    if (!tab || typeof tab.id !== 'string') return null;
+    const kept = isRemoved(tab.id) ? null : readDraft(tab.id);
+    const now = kept && kept.rev === tab.rev ? null : forkedTo(tab.id, tab.rev);
+    if (now) return { id: now, draft: readDraft(now) };
+    return kept && { id: tab.id, draft: kept, elsewhere: kept.rev === tab.rev ? null : 'another tab' };
+  }
+
+  // What the shelf answers within SHELF_RETRY, or null when it does not. A 404 is { gone: true }.
+  async function askShelf(url) {
+    try {
+      const resp = await fetch(url, { signal: AbortSignal.timeout(SHELF_RETRY) });
+      if (resp.status === 404) return { gone: true };
+      return resp.ok ? await readJson(resp) : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  // The draft for a tab whose own is not in this browser: that one from the
+  // shelf after a reload, else the newest here that no other browser removed.
+  // { draft, say }: draft null for a new template, say what is to be told.
+  async function seekDraft(tab) {
+    const own = tab && typeof tab.id === 'string' ? tab.id : null;
+    if (own && !isRemoved(own)) {
+      const doc = await askShelf(cardUrl(own));
+      const kept = doc && doc.body && parseDraft({ ...doc.body, rev: doc.rev });
+      if (kept) {
+        keepLocal(own, kept, doc.at);
+        return { draft: { id: own, draft: kept, elsewhere: kept.rev === tab.rev ? null : 'another tab or browser' } };
+      }
+      // The tab stays on its design until an edit, so the next reload asks again.
+      if (!doc || !doc.gone) {
+        return { draft: null, say: "This tab's design could not be read from the shelf. Reload to try again, "
+          + 'or look for it under Open.' };
+      }
+    }
+    const shelf = await askShelf(SHELF_URL);
+    const read = Boolean(shelf) && Array.isArray(shelf.templates);
+    if (read) takeShelf(shelf);
+    const there = new Set(read ? shelfData.templates.map((c) => c.id) : []);
+    const gone = new Set(read ? shelfData.removed.map((r) => r.id).filter((id) => !there.has(id)) : []);
+    // Edits the shelf never got are not in its trash, so a design with some still opens.
+    const newest = readDraftList().find((d) => readDraft(d.id) && !(gone.has(d.id) && confirmed(d.id)));
+    const say = own ? `This tab's design was removed, so this is ${newest ? 'your newest one' : 'a new template'}. `
+      + 'Removed designs wait 30 days under Open, Recently removed.' : '';
+    return { draft: newest ? { id: newest.id, draft: readDraft(newest.id) } : null, say };
+  }
+
+  // Start on this tab's own design after a reload, the newest in a new tab,
+  // or a new template: when this browser holds none, or this tab's last New
+  // template was not edited yet.
+  function startDraft() {
     adoptLegacyDraft();
     takeBackPushedOut(); // before the sweep, so none of them is swept
     sweepRemoved();
     const tab = readStored(sessionStorage, TAB_KEY);
-    if (tab && typeof tab === 'object') {
-      if (tab.id === null) return null;
-      const own = typeof tab.id === 'string' && !isRemoved(tab.id) ? readDraft(tab.id) : null;
-      if (own) return { id: tab.id, draft: own, elsewhere: own.rev !== tab.rev };
+    const own = ownDraft(tab);
+    const seek = !own && (tab && typeof tab === 'object' ? tab.id !== null : readDraftList().length > 0);
+    // A new tab with no design in this browser opens on the shelf; a
+    // reload after New template stays on the new template.
+    const blank = () => {
+      resetHistory();
+      renderPreview();
+      startShelf(tab === null);
+    };
+    if (!own && !seek) {
+      loadAssets();
+      blank();
+      return;
     }
-    const newest = readDraftList().find((d) => readDraft(d.id));
-    return newest ? { id: newest.id, draft: readDraft(newest.id), elsewhere: false } : null;
+    const found = own ? { draft: own } : seekDraft(tab);
+    // Assets first, so a background or image asset shows in its select.
+    loadAssets().catch(() => {}).then(() => found).then(({ draft, say }) => {
+      if (draftId || !untouched()) { // edited while the shelf was read: that design stays
+        startShelf(false);
+        return;
+      }
+      if (draft) {
+        restoreDraft(draft);
+        startShelf(false);
+      } else {
+        blank();
+      }
+      if (say) ioStatus(say);
+    });
   }
 
+  // elsewhere: who changed it since this tab last wrote it, if anyone.
   function restoreDraft({ id, draft, elsewhere }) {
     if (!showDraft(id, draft)) return;
     const what = draft.canvases ? `Restored your last draft: a set of ${draft.canvases.length} canvases.`
       : 'Restored your last draft.';
-    ioStatus(elsewhere ? `${what.slice(0, -1)}, as another tab last changed it.` : what);
+    ioStatus(elsewhere ? `${what.slice(0, -1)}, as ${elsewhere} last changed it.` : what);
+  }
+
+  // Another tab found that the shelf's copy of this tab's design was changed
+  // by someone else, and gave this one a card of its own: go on with that
+  // card. One waiting on Load or Keep mine still waits.
+  function followFork() {
+    const now = theirs ? null : forkedTo(draftId, draftRev);
+    if (!now) return false;
+    draftId = now;
+    rememberTab();
+    queueShelf();
+    ioStatus('This template was also changed in another tab or browser, so yours is now a separate template. '
+      + 'Both are under Open.');
+    return true;
   }
 
   // Put a kept design in the form. False when it could not be shown.
@@ -428,7 +523,9 @@
           drawShelf($('#shelfDialog').contains(at) && at.getAttribute('aria-label'));
         }
         const had = (text) => { const l = parseJson(text); return Array.isArray(l) && l.some((d) => d && d.id === draftId); };
-        if (e.key === DRAFTS_KEY && draftId && had(e.oldValue) && !had(e.newValue)) sayRemovedElsewhere(draftId);
+        if (e.key === DRAFTS_KEY && draftId && had(e.oldValue) && !had(e.newValue) && !followFork()) {
+          sayRemovedElsewhere(draftId);
+        }
         return;
       }
       if (!draftId || e.key !== draftKey(draftId)) return;
@@ -5624,7 +5721,10 @@
     const e = shelfEntry(draftId);
     const rev = draftRev || FIRST_REV;
     if (e.rev === rev || e.refused === rev) {
-      if (e.rev === rev) noteCopy(draftId, rev, draftBody(), true);
+      if (e.rev === rev) {
+        noteCopy(draftId, rev, draftBody(), true);
+        shelfMem[draftId] = e; // another tab may let go of this browser's copy, and of this note with it
+      }
       sayShelfState(e.rev === rev ? 'saved' : 'refused');
       return;
     }
@@ -6535,22 +6635,7 @@
     drawSet();
     drawLayers();
     drawProperties();
-    const draft = startingDraft();
-    if (draft) {
-      // Assets first, so a background or image asset shows in its select.
-      loadAssets().catch(() => {}).finally(() => {
-        restoreDraft(draft);
-        startShelf(false);
-      });
-    } else {
-      // A new tab with no design in this browser opens on the shelf; a
-      // reload after New template stays on the new template.
-      const fresh = readStored(sessionStorage, TAB_KEY) === null;
-      resetHistory();
-      loadAssets();
-      renderPreview();
-      startShelf(fresh);
-    }
+    startDraft();
   }
 
   document.addEventListener('DOMContentLoaded', init);
