@@ -96,6 +96,41 @@ def test_set_preview_skips_the_canvas_the_page_renders(client):
     assert ipad["image"]
 
 
+def test_set_preview_draws_the_background_being_worked_on_where_it_is_shared(client):
+    upload_logo(client)
+    picture = io.BytesIO()
+    Image.new("RGB", (1200, 900), (200, 200, 200)).save(picture, "PNG")
+    picture.seek(0)
+    assert client.post("/api/template/assets", data={"file": (picture, "lobby.png")}).status_code == 201
+    tset = kiosk_set()
+    tset["template"]["background"] = {"asset": "lobby"}
+    tset = wsets.add_canvas(tset, "ipad-portrait")
+    tset["canvases"][2]["background"] = {"color": "#204060"}  # its own: not the one being worked on
+    art = {"source": "lobby", "settings": {"x": 0.5, "y": 0.5, "zoom": 1, "darken": 50, "blur": 0,
+                                           "tint": {"color": "#0B2545", "strength": 0}}}
+
+    def corners(**more):
+        resp = client.post("/api/template/set-preview", json={"set": tset, "values": VALUES, **more})
+        assert resp.status_code == 200, resp.get_json()
+        images = [Image.open(io.BytesIO(base64.b64decode(c["image"].split(",", 1)[1]))).convert("RGB")
+                  for c in resp.get_json()["canvases"]]
+        return [image.getpixel((2, 2)) for image in images]
+
+    def near(got, want):
+        return all(abs(a - b) <= 4 for a, b in zip(got, want))
+
+    saved, working = corners(), corners(adjust=art)
+    assert near(saved[1], (200, 200, 200)) and near(saved[2], (32, 64, 96))
+    assert near(working[0], (100, 100, 100)) and near(working[1], (100, 100, 100))
+    assert near(working[2], (32, 64, 96))
+
+
+def test_set_preview_says_why_a_background_can_not_be_drawn(client):
+    art = {"source": "nowhere", "settings": {}}
+    resp = client.post("/api/template/set-preview", json={"set": kiosk_set(), "values": VALUES, "adjust": art})
+    assert resp.status_code == 400 and resp.get_json()["problems"]
+
+
 def test_set_preview_refuses_a_broken_set(client):
     tset = kiosk_set()
     tset["canvases"][1]["layers"]["9"] = {"box": {"x": 0, "y": 0, "w": 0.1, "h": 0.1}}

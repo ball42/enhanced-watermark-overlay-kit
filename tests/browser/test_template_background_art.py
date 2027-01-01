@@ -256,6 +256,57 @@ def test_a_set_can_crop_the_same_photo_for_each_canvas(designer):
     assert background(page) == {"asset": "lobby-bg"}
 
 
+FRAME = "#frames .tpl-frame[data-canvas='ipad-square'] img"
+
+
+def frame_is(page, want):
+    """Wait until the top left of the iPad's frame beside the stage is this grey."""
+    page.wait_for_function("""([selector, want]) => { const i = document.querySelector(selector);
+      if (!i || !i.complete || !i.naturalWidth) return false;
+      const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight;
+      const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+      return [...g.getImageData(3, 3, 1, 1).data].slice(0, 3).every((v) => Math.abs(v - want) <= 8); }""",
+                           arg=[FRAME, want])
+
+
+def test_the_other_canvas_of_a_set_shows_the_background_while_it_is_worked_on(designer):
+    page = designer
+    page.click("#addCanvas > summary")
+    page.click("#addCanvasMenu button:has-text('iPad (square)')")
+    page.wait_for_selector("#setFoot", state="visible")
+    page.click("#canvasPicks [data-canvas='iphone']")
+    page.wait_for_function("document.querySelector('#previewStatus').textContent.startsWith('Rendered 1290')")
+    opened(page, left=(200, 200, 200), right=(200, 200, 200))
+    frame_is(page, 200)
+    slide(page, "artDarken", 20)
+    slide(page, "artDarken", 50)
+    frame_is(page, 100)
+    page.click("#artCancel")
+    frame_is(page, 200)
+    page.click("#bgAdjust")
+    slide(page, "artDarken", 70)
+    save(page)
+    frame_is(page, 60)
+
+
+def test_a_canvas_with_its_own_background_is_not_rendered_for_the_first_ones_sliders(designer):
+    page = designer
+    page.click("#addCanvas > summary")
+    page.click("#addCanvasMenu button:has-text('iPad (square)')")
+    page.wait_for_selector("#setFoot", state="visible")
+    page.check('input[name="bgKind"][value="color"]')
+    page.click("#canvasPicks [data-canvas='iphone']")
+    page.wait_for_function("document.querySelector('#previewStatus').textContent.startsWith('Rendered 1290')")
+    opened(page)
+    page.wait_for_timeout(700)  # the renders of opening it
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/set-preview") else None)
+    slide(page, "artDarken", 50)
+    settled(page)
+    page.wait_for_timeout(500)
+    assert asked == []
+
+
 def test_a_deleted_original_is_said_and_asked_about(designer):
     page = designer
     opened(page)

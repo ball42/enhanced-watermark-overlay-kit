@@ -214,6 +214,7 @@ def test_axe_finds_nothing_wrong(designer):
     assert found == []
 
 
+@pytest.mark.alone
 def test_300_devices_check_and_open_quickly(designer):
     page = designer
     check(page, "device_name,location.building\r\n" + "".join(f"Lobby {n},Hall {n % 9}\r\n" for n in range(300)))

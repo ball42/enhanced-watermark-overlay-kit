@@ -1377,8 +1377,7 @@
     if (!art) return;
     const { settings } = art;
     $('#bgArtTitle').textContent = `Adjusting ${art.source}`;
-    const shared = inSet() && !activeIndex()
-      ? state.set.canvases.slice(1).filter((c) => !c.background).map((c) => shortLabel(c.label)) : [];
+    const shared = artShared().map((c) => shortLabel(c.label));
     const note = [art.note, shared.length ? `${inWords(shared)} ${shared.length > 1 ? 'show' : 'shows'} this same picture, cropped from its center. `
       + 'To crop the photo again there, edit that canvas and choose Image.' : ''].filter(Boolean).join(' ');
     $('#bgArtNote').textContent = note;
@@ -1445,8 +1444,15 @@
     } while (artAgain && art);
     artBusy = false;
     delete $('#bgArt').dataset.busy;
-    if (state.stress && art) queuePreview(); // the stress renders, once it rests
+    if (!art) return;
+    if (state.stress) queuePreview(); // the stress renders, once it rests
+    else if (artShared().length) renderSetFrames(); // and the canvases that show the same picture
   }
+
+  // The other canvases that show the picture being worked on: on the first
+  // canvas, those with no background of their own.
+  const artShared = () => (art && inSet() && !activeIndex()
+    ? previewSet().canvases.slice(1).filter((c) => !c.background) : []);
 
   // Move the crop by a share of the photo. Where it has no room, it stays.
   function moveCrop(dx, dy, from = { ...art.settings }) {
@@ -3117,7 +3123,9 @@
       const resp = await fetch('/api/template/set-preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ set: previewSet(), values: previewValues(), skip: [active] }),
+        body: JSON.stringify({
+          set: previewSet(), values: previewValues(), skip: [active], ...(artShared().length ? artBody() : {}),
+        }),
         signal: setController.signal,
       });
       const body = await readJson(resp);
@@ -4896,8 +4904,9 @@
 
   // ── Fit the longest name ──
   // Asks EWOK for the size each name layer needs so the devices whose names
-  // shrank print at full size, applies it as one undoable step, says what
-  // changed, and checks the list again.
+  // shrank or print smaller than set print at the set size, applies it as one
+  // undoable step, says what changed, and checks the list again.
+  const FIT_MAX = 200; // the devices /api/template/fit-names takes (MAX_BATCH)
   const sizeText = (n) => n.toFixed(3);
 
   function fitSay(...parts) {
@@ -4907,27 +4916,40 @@
 
   async function fitLongestName() {
     const checked = fleetNameLayers();
-    // The size is fitted on the canvas being edited, to the names that
-    // shrink there; a set's check knows which canvas each one shrank on.
+    // The size is fitted on the canvas being edited, to the names that print
+    // smaller there; a set's check knows the canvas of each.
     const k = activeIndex();
     const here = (x) => !fleetCanvases || x.canvas === k;
-    const shrinks = (r, on) => r.issues.some((x) => checked.has(x.layer) && NAME_KINDS.has(x.kind) && on(x));
-    const shrinking = fleetResults.filter((r) => shrinks(r, here) && typeof r.values.device_name === 'string');
+    // How much of its set size a name keeps on a layer, or 1 when it keeps
+    // it all; a warning with no size (cut off) comes before any other.
+    const keeps = (r, layer) => {
+      const small = (r.smaller_text || []).find((t) => t.layer === layer && here(t));
+      if (small) return small.px / small.set_px;
+      return r.issues.some((x) => x.layer === layer && NAME_KINDS.has(x.kind) && here(x)) ? 0 : 1;
+    };
+    const named = fleetResults.filter((r) => typeof r.values.device_name === 'string' && r.values.device_name);
+    // The tightest names of each layer, in all no more than EWOK takes at once.
+    const shrinking = new Set([...checked].flatMap((layer) => named.filter((r) => keeps(r, layer) < 1)
+      .sort((a, b) => keeps(a, layer) - keeps(b, layer) || nameLength(b) - nameLength(a))
+      .slice(0, Math.floor(FIT_MAX / checked.size))));
     const template = previewable();
     delete template.name;
     const layers = [...fleetNameLayers(template)];
-    if (!shrinking.length && fleetCanvases) {
-      const elsewhere = new Set(fleetResults.flatMap((r) => r.issues
-        .filter((x) => checked.has(x.layer) && NAME_KINDS.has(x.kind)).map((x) => x.canvas)));
+    if (!shrinking.size && fleetCanvases) {
+      const warned = named.flatMap((r) => r.issues.filter((x) => NAME_KINDS.has(x.kind)));
+      const smaller = named.flatMap((r) => r.smaller_text || []);
+      const elsewhere = new Set([...warned, ...smaller].filter((x) => checked.has(x.layer)).map((x) => x.canvas));
       const names = fleetCanvases.map((c, i) => (elsewhere.has(i) ? shortLabel(c.label) : null)).filter(Boolean);
       if (names.length) {
-        fitSay(`Names fit ${shortLabel(activeEntry().label)}; they shrink on ${inWords(names)}. `
+        const onThis = shortLabel(activeEntry().label);
+        fitSay((warned.some((x) => checked.has(x.layer)) ? `Names fit ${onThis}; they shrink on ${inWords(names)}. `
+          : `Names print at the set size on ${onThis}; they print smaller on ${inWords(names)}. `)
           + `Open ${names[0]} above and fit them there.`);
       }
       return;
     }
-    if (!shrinking.length || !layers.length) return;
-    const devices = shrinking.sort((a, b) => nameLength(b) - nameLength(a)).slice(0, 200).map((r) => r.values);
+    if (!shrinking.size || !layers.length) return;
+    const devices = [...shrinking].map((r) => r.values);
     const button = $('#fleetFitButton');
     button.disabled = true;
     fitSay('Working out the size…');
@@ -5026,10 +5048,11 @@
       say.append(` ↓ ${plural(smaller.length, 'name')} ${smaller.length === 1 ? 'prints' : 'print'} smaller than the set size: `
         + `${least.px} px at the smallest, not ${least.set_px} px${on && `, ${on}`}.`);
     }
-    // The fix goes with the answer: shown while names shrink, or while the
-    // note of a fit just made (with its Undo) is still there.
-    $('#fleetFit').hidden = upTo === null && !$('#fleetFitSay').childNodes.length;
-    $('#fleetFitButton').hidden = upTo === null;
+    // The fix goes with the answer: shown while names shrink or print smaller
+    // than set, or while the note of a fit just made (with its Undo) is there.
+    const fitting = upTo !== null || smaller.length > 0;
+    $('#fleetFit').hidden = !fitting && !$('#fleetFitSay').childNodes.length;
+    $('#fleetFitButton').hidden = !fitting;
 
     // One mark per device on a characters axis, stacked where lengths match.
     const strip = $('#fleetStrip');
