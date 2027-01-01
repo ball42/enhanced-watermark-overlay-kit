@@ -884,6 +884,160 @@ input[type="color"] {
   flex: 1 1 12rem;
 }
 
+/* Ready for every device: Endor's forest, its treeline growing along the
+   top edge. The tick and the words say it, not the green. */
+.tpl-fleet-ready {
+  position: relative;
+  margin: 18px 0 var(--space-md);
+  padding: var(--space-md);
+  background: var(--color-navbar);
+  color: var(--roster-white);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+}
+
+.tpl-fleet-ready[hidden],
+.tpl-fleet-ready-say[hidden],
+.tpl-fleet-ready-say:empty {
+  display: none;
+}
+
+.tpl-fleet-ready::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 18px;
+  background: var(--color-navbar);
+  -webkit-mask: var(--treeline) repeat-x;
+  mask: var(--treeline) repeat-x;
+  transform: scaleY(-1);
+}
+
+.tpl-fleet-ready-title {
+  margin: 0;
+  font-size: 1.35rem;
+  line-height: 1.25;
+}
+
+.tpl-fleet-ready-say {
+  margin: var(--space-xs) 0 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.tpl-fleet-ready .tpl-fleet-ready-go {
+  margin-top: var(--space-sm);
+  min-height: 44px;
+  background: var(--roster-white);
+  border-color: var(--roster-white);
+  color: var(--color-navbar);
+}
+
+.tpl-fleet-ready .tpl-fleet-ready-go:hover {
+  background: color-mix(in srgb, var(--roster-white) 88%, var(--color-navbar));
+}
+
+.tpl-fleet-ready .tpl-fleet-ready-go:focus-visible {
+  outline-color: var(--roster-white);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tpl-fleet-ready.is-new {
+    animation: tpl-ready-rise 420ms ease-out both;
+  }
+
+  /* The trees come up just after the banner. */
+  .tpl-fleet-ready.is-new::before {
+    animation: tpl-ready-trees 420ms 200ms ease-out both;
+  }
+}
+
+@keyframes tpl-ready-rise {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Flipped about its middle; the shift keeps its base on the banner as it grows. */
+@keyframes tpl-ready-trees {
+  from { transform: translateY(9px) scaleY(0); }
+  to { transform: scaleY(-1); }
+}
+
+/* Sparkline of "need attention": one series in its colour, the latest an open
+   dot, its value in words beside it. */
+.tpl-fleet-trend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-md);
+  margin: 0 0 var(--space-sm);
+}
+
+.tpl-fleet-trend[hidden] {
+  display: none;
+}
+
+.tpl-fleet-trend-plot {
+  flex: 0 1 200px;
+  min-width: 140px;
+  min-height: 44px;
+  border-radius: var(--radius-sm);
+  cursor: crosshair;
+  touch-action: pan-y;
+}
+
+.tpl-fleet-trend-plot svg {
+  display: block;
+  width: 100%;
+  height: 44px;
+  overflow: visible;
+}
+
+.tpl-fleet-trend-zero {
+  stroke: var(--color-border);
+  stroke-width: 1;
+}
+
+.tpl-fleet-trend-cursor {
+  stroke: var(--color-text-muted);
+  stroke-width: 1;
+  opacity: 0;
+}
+
+.tpl-fleet-trend-plot:is(:hover, :focus) .tpl-fleet-trend-cursor {
+  opacity: 0.6;
+}
+
+.tpl-fleet-trend-line {
+  fill: none;
+  stroke: var(--fleet-attention);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.tpl-fleet-trend-point {
+  fill: var(--fleet-attention);
+}
+
+.tpl-fleet-trend-point.is-latest {
+  fill: var(--color-surface);
+  stroke: var(--fleet-attention);
+  stroke-width: 2.5;
+}
+
+.tpl-fleet-trend-words {
+  flex: 1 1 10rem;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.tpl-fleet-trend-words span {
+  display: block;
+  color: var(--color-text-muted);
+}
+
 .tpl-fleet-hero {
   display: flex;
   flex-wrap: wrap;
@@ -1078,6 +1232,7 @@ input[type="color"] {
 
 .tpl-fleet-delta .tpl-fleet-change {
   margin-left: 0;
+  white-space: normal; /* one sentence; at 200% text it is wider than a phone */
   font-size: 0.85rem;
   padding: 2px 0.6rem;
 }
