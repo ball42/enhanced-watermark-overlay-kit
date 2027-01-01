@@ -28,6 +28,14 @@ def checked(page):
     return page
 
 
+@pytest.fixture()
+def fresh(page):
+    """The designer as first opened: no device list."""
+    page.goto("/template")
+    page.wait_for_selector("#previewImage:not([hidden])")
+    return page
+
+
 def says(page, text):
     page.wait_for_function("(text) => document.querySelector('#fleetTrySay').textContent.includes(text)", arg=text)
     return page.text_content("#fleetTrySay")
@@ -200,3 +208,50 @@ def test_a_set_names_the_canvas_the_name_is_too_long_for(page):
     page.fill("#fleetTry", "Lab iPad 2")
     assert "on iPad" in says(page, "⚠ past the break point")
     assert seen[-1]["devices"][0]["device_name"] == "Lab iPad 2"
+
+
+def test_a_name_can_be_tried_with_no_device_list(fresh):
+    """A school with no list yet gets the same answer in words (EWOK-215)."""
+    page = fresh
+    assert page.is_hidden("#fleetSummary")
+    page.get_by_label("Try a name").fill("Library iPad 12")
+    assert "15 characters" in says(page, "✓ fits")
+    shows(page, "Library iPad 12")
+    page.get_by_label("Try a name").fill(LONG)
+    assert f"{len(LONG)} characters" in says(page, "⚠ past the break point")
+    shows(page, LONG)
+    assert page.locator(MARK).count() == 0  # no strip to mark
+    page.click("#fleetTryClear")
+    assert page.text_content("#fleetTrySay") == ""
+    assert page.evaluate("document.activeElement.id") == "fleetTry"
+
+
+def test_a_list_loaded_during_a_try_keeps_the_name_the_answer_and_the_focus(fresh):
+    page = fresh
+    page.fill("#fleetTry", LONG)
+    says(page, "⚠ past the break point")
+    page.evaluate("document.querySelector('#fleetTry').setSelectionRange(2, 5)")
+    load(page)
+    assert page.locator("#fleetNames #fleetTry").count() == 1  # under the strip now
+    assert page.input_value("#fleetTry") == LONG
+    assert page.evaluate("[document.activeElement.id, document.activeElement.selectionStart,"
+                         " document.activeElement.selectionEnd]") == ["fleetTry", 2, 5]
+    assert "⚠ past the break point" in page.text_content("#fleetTrySay")
+    assert page.get_attribute(MARK, "data-shape") == "triangle"
+
+
+def test_a_list_with_no_names_leaves_the_field_in_reach(checked):
+    page = checked
+    load(page, "asset_tag\r\nHR-1\r\nHR-2\r\n", 2)
+    assert page.is_hidden("#fleetNames")
+    page.get_by_label("Try a name").fill(LONG)
+    assert "list" not in says(page, "⚠ past the break point")
+    page.fill("#fleetTry", "Lab iPad 2")
+    says(page, "✓ fits")
+
+
+def test_with_no_layer_that_prints_the_name_it_says_not_checked(fresh):
+    page = fresh
+    page.fill("#propText", "Front desk")
+    page.fill("#fleetTry", "Lab iPad 2")
+    assert "No text layer prints the device name" in says(page, "✕ Not checked")

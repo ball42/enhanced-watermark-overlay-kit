@@ -413,6 +413,19 @@
                             <span class="tpl-fleet-progress-text" id="fleetProgressText"></span>
                             <button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="fleetStop"><i class="fas fa-stop" aria-hidden="true"></i> Stop</button>
                         </div>
+                        {# Under the name-length strip while there is one (placeTry() in template.js). #}
+                        <div id="fleetTryAlone">
+                            <div class="tpl-fleet-try control-group" id="fleetTryGroup">
+                                <label for="fleetTry">Try a name</label>
+                                <div class="tpl-sample-field">
+                                    <input type="text" id="fleetTry" maxlength="100" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="fleetTryHint">
+                                    <button type="button" class="rb-btn rb-btn--ghost rb-btn--sm tpl-icon-btn" id="fleetTryClear" aria-label="Clear the tried name" hidden>Clear</button>
+                                </div>
+                                <p class="tpl-fleet-try-say" id="fleetTrySay"></p>
+                                <p class="visually-hidden" id="fleetTryAnnounce" role="status"></p>
+                                <small class="tpl-hint" id="fleetTryHint">One no device has yet. The preview shows it; nothing is saved.</small>
+                            </div>
+                        </div>
                         <section id="fleetSummary" class="tpl-fleet-summary" aria-label="Fleet summary" hidden>
                             <p id="fleetStale" class="rb-alert rb-alert--warn tpl-fleet-stale" hidden><i class="fas fa-clock-rotate-left" aria-hidden="true"></i> <span><strong>Out of date:</strong> the template changed after this check.</span> <button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="fleetStaleRecheck">Check again</button></p>
                             <div class="tpl-fleet-body">
@@ -428,17 +441,7 @@
                                         <p class="tpl-fleet-fit-say" id="fleetFitSay" role="status"></p>
                                     </div>
                                     <div class="tpl-fleet-strip" id="fleetStrip" role="group" aria-label="Devices by name length. Arrow keys move between devices; Enter previews one."></div>
-                                    <p class="tpl-fleet-strip-key" aria-hidden="true"><span><span class="tpl-fleet-dot is-fit"></span> Fits</span> <span><span class="tpl-fleet-dot is-shrank"></span> Shrinks or is cut off</span> <span><span class="tpl-fleet-key-line"></span> Break point</span></p>
-                                    <div class="tpl-fleet-try control-group">
-                                        <label for="fleetTry">Try a name</label>
-                                        <div class="tpl-sample-field">
-                                            <input type="text" id="fleetTry" maxlength="100" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="fleetTryHint">
-                                            <button type="button" class="rb-btn rb-btn--ghost rb-btn--sm tpl-icon-btn" id="fleetTryClear" aria-label="Clear the tried name" hidden>Clear</button>
-                                        </div>
-                                        <p class="tpl-fleet-try-say" id="fleetTrySay"></p>
-                                        <p class="visually-hidden" id="fleetTryAnnounce" role="status"></p>
-                                        <small class="tpl-hint" id="fleetTryHint">One no device has yet. The preview shows it; nothing is saved.</small>
-                                    </div>
+                                    <p class="tpl-fleet-strip-key" aria-hidden="true"><span><span class="tpl-fleet-dot is-fit"></span> Fits</span> <span><span class="tpl-fleet-dot is-shrank"></span> Shrinks too far or is cut off</span> <span><span class="tpl-fleet-key-line"></span> Break point</span></p>
                                 </section>
                                 <h4 class="tpl-fleet-subhead" id="fleetKindsHeading">By problem</h4>
                                 <ul class="tpl-fleet-kinds" id="fleetKinds" aria-labelledby="fleetKindsHeading"></ul>

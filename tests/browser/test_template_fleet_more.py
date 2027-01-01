@@ -17,7 +17,7 @@ def test_the_name_strip_says_how_long_a_name_can_be(designer, tmp_path):  # noqa
     assert page.locator("#fleetStrip .tpl-fleet-mark").count() == 3
     shrank = page.locator("#fleetStrip .tpl-fleet-mark.is-shrank")
     assert shrank.count() == 1
-    assert "48 characters, ⚠ shrinks or is cut off" in shrank.get_attribute("aria-label")
+    assert "48 characters, ⚠ shrinks too far or is cut off" in shrank.get_attribute("aria-label")
     assert "fits up to 17" in page.text_content("#fleetStrip .tpl-fleet-break")
 
     # Marks are read with the arrow keys, shortest first, and a mark previews its device.

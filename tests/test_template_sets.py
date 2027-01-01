@@ -263,6 +263,9 @@ def test_preview_batch_checks_each_device_on_every_canvas_of_a_set(client):
     small = first["smallest_text"]
     assert small["canvas"] == 1 and small["layer"] == 0
     assert small["readable_px"] == body["canvases"][1]["readable_px"]
+    smaller = [t for t in first["smaller_text"] if t["canvas"] == 1]
+    assert [(t["layer"], t["px"]) for t in smaller] == [(0, small["px"])]
+    assert smaller[0]["set_px"] > small["px"]
 
 
 def test_preview_batch_refuses_a_set_and_a_template_together_or_a_bad_set(client):

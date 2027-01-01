@@ -423,7 +423,7 @@ def preview_batch():
     try:
         for n, values in zip(lines, devices):
             label = values.get("device_name") or values.get("serial_number") or f"Device {n}"
-            checked, smallest, thumb, first_thumb = [], None, None, None
+            checked, smallest, smaller, thumb, first_thumb = [], None, [], None, None
             for k, canvas in enumerate(canvases):
                 template = canvas["template"]
                 # The same render and lint as render_with_lint(), keeping the text
@@ -439,13 +439,17 @@ def preview_batch():
                 for f in fits:
                     if smallest is None or f.used / readable[k] < smallest[0].used / readable[smallest[1]]:
                         smallest = (f, k)
+                # Text under its set size: lint warns only below half of it.
+                smaller += [{"layer": f.index, "px": f.used, "set_px": f.requested, **({"canvas": k} if has_set else {})}
+                            for f in fits if f.used < f.requested]
                 if thumb is None and warnings:
                     thumb = (_thumb(image), k)
                 elif k == 0:
                     first_thumb = _thumb(image)
             thumb = thumb or (first_thumb, 0)  # no canvas warns: the first canvas
             photo = _over_photo(canvases[thumb[1]]["template"], values)
-            result = {"label": str(label), "thumb": _data_url(thumb[0], photo, THUMB_JPEG_QUALITY)}
+            result = {"label": str(label), "thumb": _data_url(thumb[0], photo, THUMB_JPEG_QUALITY),
+                      "smaller_text": smaller}
             if has_set:
                 f, k = smallest or (None, None)
                 result.update({
