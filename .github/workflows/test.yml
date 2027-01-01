@@ -27,6 +27,7 @@ jobs:
         run: uv run --project .. pytest
 
   # tests/browser in headless Chromium, in its own job: it takes minutes, the rest one.
+  # Four at a time (pytest-xdist), one for each of the runner's cores; one at a time took 14 minutes.
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -43,4 +44,4 @@ jobs:
       - name: Chromium and the font the tests expect
         run: scripts/ci-tools.sh
       - name: Browser tests
-        run: uv run --locked --group browser pytest tests/browser -ra --durations=15
+        run: uv run --locked --group browser pytest tests/browser -n 4 --dist worksteal -ra --durations=15
