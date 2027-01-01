@@ -228,6 +228,14 @@ def test_one_device_check_covers_every_canvas(designer, tmp_path):
     assert any("1 of 2 devices fit on every canvas" in t for t in lines), lines
     page.keyboard.press("Escape")
     # Fit the longest name works on the canvas being edited, where the names fit.
+    # The proof sheet says which canvas each picture is of.
+    page.click("#fleetProof")
+    on = dict(zip(page.locator("#proofWall .tpl-proof-name").all_text_contents(),
+                  page.locator("#proofWall .tpl-proof-on").all_text_contents()))
+    assert on["Front Desk iPhone"] == "Shown on iPad"
+    assert len(on) == 2
+    page.click("#proofBack")
+
     page.click("#fleetFitButton")
     assert page.text_content("#fleetFitSay") == ("Names fit iPhone; they shrink on iPad. "
                                                  "Open iPad above and fit them there.")

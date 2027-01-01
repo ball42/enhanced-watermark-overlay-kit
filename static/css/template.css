@@ -1717,6 +1717,235 @@ button.tpl-fleet-fact-link {
   margin: var(--space-md) 0 0;
 }
 
+/* ── Proof sheet: every device's wallpaper on paper ── */
+/* It stands in the designer's place. The paper is white in dark mode too, so
+   it uses roster's fixed steps, not the names that change with the theme.
+   utils/proof_sheet.py draws the same sheet for the PDF. */
+
+.is-proof :is(.page-intro, #templateEditor),
+.tpl-proof[hidden],
+.tpl-proof-pick[hidden] {
+  display: none;
+}
+
+.tpl-proof {
+  padding: var(--space-xl) var(--space-md) 0;
+}
+
+.tpl-proof-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+}
+
+.tpl-proof-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  margin-inline: auto;
+}
+
+.tpl-proof-pick select {
+  max-width: 100%;
+  min-height: 36px;
+  padding: 0 var(--space-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font: inherit;
+}
+
+.tpl-proof-bar .tpl-status {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.tpl-proof-paper {
+  padding: clamp(var(--space-md), 5vw, var(--space-2xl));
+  background: var(--roster-white);
+  color: var(--roster-gray-900);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+}
+
+.tpl-proof-cover {
+  padding-bottom: var(--space-md);
+  border-bottom: 3px solid var(--color-navbar);
+}
+
+.tpl-proof-kind,
+.tpl-proof-facts,
+.tpl-proof-head p,
+.tpl-proof-on {
+  color: var(--roster-gray-600);
+  font-size: 0.875rem;
+}
+
+.tpl-proof-cover h1 {
+  font-size: clamp(1.75rem, 5vw, 2.75rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.tpl-proof-cover h1:focus {
+  outline: none;
+}
+
+.tpl-proof-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--space-md);
+  margin-top: var(--space-xs);
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.tpl-proof-facts {
+  font-weight: 400;
+}
+
+.tpl-proof-notes {
+  list-style: none;
+  color: var(--roster-amber-800);
+  overflow-wrap: anywhere;
+}
+
+.tpl-proof-sign {
+  font-weight: 700;
+}
+
+.tpl-proof-sign.is-fit {
+  color: var(--roster-primary-500);
+}
+
+.tpl-proof-sign.is-warn {
+  color: var(--roster-amber-800);
+}
+
+.tpl-proof-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-md);
+  margin-bottom: var(--space-md);
+  padding-top: var(--space-md);
+}
+
+.tpl-proof-site + .tpl-proof-site .tpl-proof-head {
+  margin-top: var(--space-lg);
+  border-top: 1px solid var(--roster-gray-300);
+}
+
+.tpl-proof-head h2 {
+  font-size: 1.375rem;
+  overflow-wrap: anywhere;
+}
+
+.tpl-proof-site ul {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));
+  gap: var(--space-lg) var(--space-md);
+}
+
+.is-wide .tpl-proof-site ul {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+}
+
+.tpl-proof-site li {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+.tpl-proof-site img {
+  align-self: flex-start;
+  max-width: 100%;
+  max-height: 80vh;
+  margin-bottom: var(--space-sm);
+  border: 1px solid var(--roster-gray-300);
+  border-radius: var(--radius-lg);
+}
+
+.tpl-proof-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .tpl-proof {
+    padding-inline: var(--space-sm);
+  }
+
+  .tpl-proof-bar :is(.rb-btn, select) {
+    height: auto;
+    min-height: 44px;
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  .tpl-proof-bar select {
+    font-size: max(16px, 1rem);
+  }
+
+  .tpl-proof-pick {
+    margin-inline: 0;
+  }
+}
+
+@media print {
+  .is-proof {
+    background: var(--roster-white);
+  }
+
+  .is-proof :is(.ewok-nav, .tpl-proof-bar) {
+    display: none;
+  }
+
+  .is-proof .container,
+  .tpl-proof,
+  .tpl-proof-paper {
+    max-width: none;
+    padding: 0;
+    box-shadow: none;
+  }
+
+  .tpl-proof-head {
+    break-after: avoid;
+  }
+
+  .tpl-proof-site ul {
+    grid-template-columns: repeat(6, 1fr);
+    gap: 14pt 10pt;
+  }
+
+  .is-wide .tpl-proof-site ul {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .tpl-proof-site li {
+    break-inside: avoid;
+    font-size: 8pt;
+  }
+
+  .tpl-proof-site img {
+    max-height: 2.2in;
+    border-radius: 7pt;
+  }
+
+  .tpl-proof-on {
+    font-size: 8pt;
+  }
+}
+
 /* ── Try again under the preview status ────────── */
 
 .tpl-retry {

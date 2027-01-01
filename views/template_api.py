@@ -36,7 +36,7 @@ from wallrender.render import (LARGE_TEXT, MIN_FONT_PX, READABLE_MIN, _box_px, _
 from wallrender.roles import resolve
 from wallrender.variables import substitute
 from wallrender.schema import ASSET_ID, MAX_PIXELS, MAX_SIDE, newer_than
-from utils import color_vision, heic, photo_details, shelf
+from utils import color_vision, heic, photo_details, proof_sheet, shelf
 from utils.pillow_target import pillow_check
 
 logger = logging.getLogger(__name__)
@@ -1192,6 +1192,70 @@ def delete_forever(slot, name):
 # The canvases beside the one being edited are drawn smaller than the stage,
 # so they come back reduced to about this many pixels on their long side
 # (twice what the page shows): a 2732x2732 iPad render is a 7 MB PNG.
+PROOF_MAX = 300  # devices on one sheet: as many as the page checks (FLEET_MAX in template.js)
+# A flat thumbnail is a few KB and a noisy one up to about 170 KB, all from this computer.
+MAX_PROOF_BYTES = 96 * 1024 * 1024
+PROOF_PICTURE = re.compile(r"data:image/(?:png|jpeg);base64,")
+NOT_A_SHEET = "Send JSON with a title, its words and groups of devices, each with a name, a state and a thumbnail."
+
+
+def _proof_picture(url):
+    """A device's thumbnail as sent, opened but not decoded yet; ValueError if it is not one."""
+    found = PROOF_PICTURE.match(url)
+    if not found:
+        raise ValueError("not a picture")
+    image = Image.open(io.BytesIO(base64.b64decode(url[found.end():], validate=True)), formats=tuple(FORMATS))
+    if image.width > THUMB_WIDTH or image.width * image.height > 1_000_000:
+        raise ValueError("larger than a thumbnail")
+    return image
+
+
+def _proof_body(body):
+    """The sheet as proof_sheet.make() takes it, or None when it is not one."""
+    def words(where, *keys):
+        return isinstance(where, dict) and all(isinstance(where.get(k), str) and len(where[k]) <= 500 for k in keys)
+
+    if not words(body, "title", "count", "summary", "facts") or type(body.get("ok")) is not bool:
+        return None
+    notes, groups = body.get("notes"), body.get("groups")
+    if not isinstance(notes, list) or len(notes) > 5 or not all(isinstance(n, str) and len(n) <= 500 for n in notes):
+        return None
+    if not isinstance(groups, list) or not groups:
+        return None
+    for group in groups:
+        if not words(group, "name", "count", "summary") or type(group.get("ok")) is not bool \
+                or not isinstance(group.get("devices"), list) or not group["devices"]:
+            return None
+        for device in group["devices"]:
+            if not isinstance(device, dict) or not words({"on": "", **device}, "name", "state", "on") \
+                    or type(device.get("ok")) is not bool or not isinstance(device.get("thumb"), str):
+                return None
+    return body
+
+
+@template_bp.route("/proof-sheet.pdf", methods=["POST"])
+def proof_sheet_pdf():
+    """The proof sheet on screen as a PDF. The page sends its words and the
+    thumbnails it already has, so nothing is rendered again and nothing is kept."""
+    request.max_content_length = MAX_PROOF_BYTES
+    sheet = _proof_body(_json_body())
+    if sheet is None:
+        return jsonify({"error": NOT_A_SHEET}), 400
+    if sum(len(group["devices"]) for group in sheet["groups"]) > PROOF_MAX:
+        return jsonify({"error": f"At most {PROOF_MAX} devices on a proof sheet."}), 400
+    try:
+        for group in sheet["groups"]:
+            for device in group["devices"]:
+                device["image"] = _proof_picture(device["thumb"])
+        pdf, pages = proof_sheet.make(sheet)
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return jsonify({"error": "A device's picture could not be read. Check the devices again."}), 400
+    response = send_file(io.BytesIO(pdf), mimetype="application/pdf", as_attachment=True,
+                         download_name="proof-sheet.pdf")
+    response.headers["X-Proof-Pages"] = str(pages)
+    return response
+
+
 SET_FRAME_PX = 1000
 
 
