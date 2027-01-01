@@ -28,6 +28,7 @@ jobs:
 
   # tests/browser in headless Chromium, in its own job: it takes minutes, the rest one.
   # Four at a time (pytest-xdist), one for each of the runner's cores; one at a time took 14 minutes.
+  # The few marked `alone` measure how long work takes, which three busy neighbours would inflate.
   browser:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -43,5 +44,8 @@ jobs:
       - run: uv sync --locked --group browser
       - name: Chromium and the font the tests expect
         run: scripts/ci-tools.sh
-      - name: Browser tests
-        run: uv run --locked --group browser pytest tests/browser -n 4 --dist worksteal -ra --durations=15
+      - name: Browser tests, four at a time
+        run: uv run --locked --group browser pytest tests/browser -m "not alone" -n 4 --dist worksteal -ra --durations=15
+      - name: Browser tests that time the work, alone
+        if: ${{ !cancelled() }}
+        run: uv run --locked --group browser pytest tests/browser -m alone -ra

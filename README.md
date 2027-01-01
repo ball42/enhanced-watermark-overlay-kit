@@ -87,7 +87,7 @@ uv run playwright install chromium
 uv run pytest tests/browser
 ```
 
-On a pull request they run in a job of their own, with `REQUIRE_BROWSER=1`: a missing Playwright or Chromium fails there instead of skipping. That job runs them four at a time (`-n 4`, pytest-xdist); add `-n 2` here to run two at a time.
+On a pull request they run in a job of their own, with `REQUIRE_BROWSER=1`: a missing Playwright or Chromium fails there instead of skipping. That job runs them four at a time (`-n 4`, pytest-xdist), then the ones marked `alone`, which time the work, by themselves; add `-n 2` here to run two at a time.
 
 `wallrender/` has its own suite, and its own README for the template format and the `wallrender` command line.
 

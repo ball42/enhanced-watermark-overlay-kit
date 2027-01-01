@@ -36,6 +36,7 @@ packages = ["utils", "views"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["alone: measures how long work takes, so CI runs it with no other test beside it"]
 
 [tool.uv]
 # Path-based editable installs: the repo's wallrender/ project folder would

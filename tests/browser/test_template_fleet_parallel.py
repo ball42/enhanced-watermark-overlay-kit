@@ -99,6 +99,7 @@ CHUNKS = """() => performance.getEntriesByType('resource')
                cpu: (e.serverTiming.find(t => t.name === 'render') || {}).duration }))"""
 
 
+@pytest.mark.alone  # CPU time too reads high when neighbours share the cores
 def test_a_200_device_check_keeps_two_chunks_busy_and_renders_within_budget(designer, tmp_path):
     """A fixed wall-clock bound (6.5 s) failed on unchanged code whenever the
     shared machine was loaded (7.8 to 16.4 s at load 600), so the budget is
