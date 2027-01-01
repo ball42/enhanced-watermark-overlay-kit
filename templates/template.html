@@ -124,8 +124,46 @@
                             <div id="bgAssetRow" hidden>
                                 <label for="bgAsset" class="visually-hidden">Background image</label>
                                 <select id="bgAsset" class="asset-select"></select>
-                                <small>Fills the canvas and is cropped from the center.</small>
+                                <div class="tpl-asset-actions tpl-bg-actions">
+                                    <button type="button" class="rb-btn rb-btn--outline ewok-btn--neutral" id="bgAdjust" aria-describedby="bgAdjustNote"><i class="fas fa-sliders-h" aria-hidden="true"></i> Crop and adjust</button>
+                                    <label class="rb-btn rb-btn--outline ewok-btn--neutral tpl-file-btn">
+                                        <i class="fas fa-upload" aria-hidden="true"></i> Upload a photo
+                                        <input type="file" id="bgFile" accept="image/png,image/jpeg,.heic,.heif">
+                                    </label>
+                                </div>
+                                <small id="bgAdjustNote">Fills the canvas and is cropped from the center, unless you crop it here.</small>
+                                <div id="bgArt" class="tpl-art" role="group" aria-labelledby="bgArtTitle" hidden>
+                                    <p id="bgArtTitle" class="tpl-art-title"></p>
+                                    <p id="bgArtNote" class="tpl-hint" hidden></p>
+                                    <p class="tpl-hint tpl-art-covered">The role in the preview has its own background, so this one does not show. Pick another role beside the preview to see it.</p>
+                                    <div class="tpl-crop" id="bgCrop">
+                                        <img id="bgCropImage" alt="">
+                                        <div id="bgCropFrame" class="tpl-crop-frame" tabindex="0" role="group" aria-label="Crop. Arrow keys move it, plus and minus zoom." aria-describedby="bgCropSay"></div>
+                                    </div>
+                                    <p id="bgCropSay" class="tpl-hint"></p>
+                                    <div class="tpl-sliders">
+                                        {% for id, name, low, high in [('artX', 'Left to right', 0, 100), ('artY', 'Top to bottom', 0, 100), ('artZoom', 'Zoom', 100, 400), ('artDarken', 'Darken', 0, 90), ('artBlur', 'Blur', 0, 100), ('artTint', 'Tint', 0, 100)] %}
+                                        <div class="tpl-slider">
+                                            <label for="{{ id }}">{{ name }}</label>
+                                            <output for="{{ id }}"></output>
+                                            <input type="range" id="{{ id }}" min="{{ low }}" max="{{ high }}" step="1">
+                                        </div>
+                                        {% endfor %}
+                                        <div class="tpl-slider">
+                                            <label for="artTintColor">Tint color</label>
+                                            <input type="color" id="artTintColor" data-hex-name="Tint color">
+                                        </div>
+                                    </div>
+                                    <p class="tpl-hint">Downloads and the device check use this picture once it is saved.</p>
+                                    <div class="tpl-asset-actions">
+                                        <button type="button" class="rb-btn rb-btn--outline" id="artSave"><i class="fas fa-check" aria-hidden="true"></i> <span id="artSaveText">Save background</span></button>
+                                        <button type="button" class="rb-btn rb-btn--outline ewok-btn--neutral" id="artSaveNew" hidden>Save as new</button>
+                                        <button type="button" class="rb-btn rb-btn--ghost" id="artReset">Reset</button>
+                                        <button type="button" class="rb-btn rb-btn--ghost" id="artCancel">Cancel</button>
+                                    </div>
+                                </div>
                             </div>
+                            <p id="bgStatus" class="tpl-status" role="status"></p>
                         </fieldset>
                         <div class="control-group">
                             <label for="templateScreen">Designed for</label>

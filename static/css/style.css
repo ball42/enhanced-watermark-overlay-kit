@@ -275,6 +275,10 @@ body {
   color: var(--color-text);
 }
 
+#downloadSection .rb-btn {
+  margin: 0 var(--space-xs) var(--space-sm) 0;
+}
+
 .control-group input[type="range"] {
   width: 100%;
   margin-bottom: var(--space-sm);
@@ -1047,10 +1051,21 @@ body {
   }
 
   #compareBtn,
-  #downloadBtn {
+  #downloadSection .rb-btn {
     max-width: 8.5rem;
     min-height: 44px;
+    height: auto;
     white-space: normal;
+  }
+
+  /* One under the other, so the picture keeps its width. */
+  #downloadSection {
+    max-width: 8.5rem;
+  }
+
+  #downloadSection .rb-btn {
+    width: 100%;
+    margin: 0 0 var(--space-xs);
   }
 
   #preview-image {

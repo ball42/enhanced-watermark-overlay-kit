@@ -6,6 +6,7 @@
   // ── State ───────────────────────────────────
   let currentFilename = null;
   let processedFilename = null;
+  let photoName = ''; // as the person named the file
   let textOverlayCount = 0;
   let imageOverlayCount = 0;
   let previewTimer = null;
@@ -25,6 +26,7 @@
   const compareBtn = $('#compareBtn');
   const processBtn = $('#processBtn');
   const downloadBtn = $('#downloadBtn');
+  const backgroundBtn = $('#useAsBackground');
   const resetBtn = $('#resetBtn');
   const textOverlaysContainer = $('#textOverlays');
   const addTextBtn = $('[data-action="add-text"]');
@@ -144,6 +146,7 @@
     // A replaced photo keeps the current settings, so render them on the new one.
     const hadPhoto = currentFilename !== null;
     currentFilename = result.filename;
+    photoName = file.name;
     // The last result belongs to the previous photo: never show or download it.
     processedFilename = null;
     downloadSection.style.display = 'none';
@@ -163,6 +166,7 @@
   function bindButtons() {
     processBtn.addEventListener('click', processImage);
     downloadBtn.addEventListener('click', downloadImage);
+    backgroundBtn.addEventListener('click', useAsBackground);
     resetBtn.addEventListener('click', resetAll);
     addTextBtn.addEventListener('click', addTextOverlay);
     addImageOverlayBtn.addEventListener('click', addImageOverlay);
@@ -402,23 +406,29 @@
 
   // ── Download ────────────────────────────────
 
-  // The preview is screen sized, so Download asks for the full-size result
-  // of the settings on screen now, then saves it.
-  async function downloadImage() {
-    if (!currentFilename || !processedFilename) return;
-    setLoading(downloadBtn, true);
+  // The server's answer for the full-size result of these settings: the
+  // preview is screen sized.
+  async function fullSize(button, settings) {
+    setLoading(button, true);
     showStatus('Making the full-size image\u2026', 'info');
     let reply;
     try {
       reply = await callEwok('/api/process', {
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(currentSettings()),
+        body: JSON.stringify(settings),
       });
     } catch (err) {
       console.error(err);
       reply = { ok: false, error: UNEXPECTED };
     }
-    setLoading(downloadBtn, false);
+    setLoading(button, false);
+    return reply;
+  }
+
+  // Save the full-size result of the settings on screen now.
+  async function downloadImage() {
+    if (!currentFilename || !processedFilename) return;
+    const reply = await fullSize(downloadBtn, currentSettings());
     if (!reply.ok) {
       showStatus('Not downloaded: ' + reply.error, 'error');
       showToast('Not downloaded: ' + reply.error, 'error');
@@ -432,6 +442,47 @@
     link.remove();
     const { width, height } = reply.body.dimensions;
     showStatus(`Downloaded — ${width}\u00d7${height}`, 'success');
+  }
+
+  // ── To the template designer ────────────────
+
+  // The full-size result goes to the designer's library, and the designer
+  // opens with it as the background of this tab's design.
+  async function useAsBackground() {
+    if (!currentFilename || !processedFilename) return;
+    const refuse = (why) => {
+      showStatus('Not used: ' + why, 'error');
+      showToast('Not used: ' + why, 'error');
+    };
+    // A PNG whatever the download format is, so the picture is compressed once.
+    const made = await fullSize(backgroundBtn, { ...currentSettings(), output_format: 'png' });
+    if (!made.ok) {
+      refuse(made.error);
+      return;
+    }
+    let asset;
+    try {
+      const response = await fetch('/api/template/backgrounds/photo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: made.body.processed_filename, name: photoName }),
+      });
+      asset = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        refuse(asset.error || UNEXPECTED);
+        return;
+      }
+    } catch (err) {
+      refuse(NOT_RUNNING);
+      return;
+    }
+    try {
+      sessionStorage.setItem('ewok-use-background', JSON.stringify(asset.id)); // template.js takes it from here
+    } catch (err) {
+      showStatus(`Kept in the library as ${asset.id}. In the template designer, choose it under Canvas, Background.`, 'success');
+      return;
+    }
+    window.location.href = '/template';
   }
 
   // ── Reset ───────────────────────────────────

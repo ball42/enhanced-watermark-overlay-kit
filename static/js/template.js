@@ -398,14 +398,16 @@
     const seek = !own && (tab && typeof tab === 'object' ? tab.id !== null : readDraftList().length > 0);
     // A new tab with no design in this browser opens on the shelf; a
     // reload after New template stays on the new template.
+    const photo = photoWaiting();
     const blank = () => {
       resetHistory();
       renderPreview();
-      startShelf(tab === null);
+      startShelf(tab === null && !photo);
     };
     if (!own && !seek) {
-      loadAssets();
+      const library = loadAssets();
       blank();
+      if (photo) library.catch(() => {}).then(() => takePhoto(photo));
       return;
     }
     const found = own ? { draft: own } : seekDraft(tab);
@@ -413,6 +415,7 @@
     loadAssets().catch(() => {}).then(() => found).then(({ draft, say }) => {
       if (draftId || !untouched()) { // edited while the shelf was read: that design stays
         startShelf(false);
+        takePhoto(photo);
         return;
       }
       if (draft) {
@@ -422,6 +425,7 @@
         blank();
       }
       if (say) ioStatus(say);
+      takePhoto(photo);
     });
   }
 
@@ -630,8 +634,11 @@
     const selected = state.selected;
     const was = JSON.parse(shown);
     const active = state.set ? state.set.active : 0;
+    const open = art; // the background being worked on is no step: it stays open while the one under it does
+    const under = JSON.stringify([activeIndex(), editedBackground()]);
     // Labels are not in the snapshot; keep them. Stay on the same canvas when it is still there.
     loadTemplate(was.template, state.roleLabels, was.canvases, active);
+    if (open && under === JSON.stringify([activeIndex(), editedBackground()])) showArt(open);
     clearTimeout(historyTimer); // loadTemplate's own change is this step
     historyTimer = null;
     state.selected = Math.min(Math.max(selected, 0), state.template.layers.length - 1);
@@ -663,7 +670,7 @@
   }
 
   window.addEventListener('beforeunload', (e) => {
-    if (!dirty) return;
+    if (!dirty && !(art && art.changed)) return;
     e.preventDefault();
     e.returnValue = '';
   });
@@ -751,19 +758,23 @@
     .filter(Boolean).map((m) => m[1]);
   let recheckedLibrary = false;
 
-  async function renderPreview() {
+  // live: one of many while a background slider moves. Only the stage is drawn:
+  // nothing else has changed.
+  async function renderPreview(live = false) {
     if (previewController) previewController.abort();
     previewController = new AbortController();
-    setStatus('Rendering…');
-    renderSetFrames();
-    checkTrial();
-    const sent = { template: previewable(), values: previewValues() };
+    if (!live) {
+      setStatus('Rendering…');
+      renderSetFrames();
+      checkTrial();
+    }
+    const sent = { template: previewable(), values: previewValues(), ...artBody() };
     try {
       const resp = await fetch('/api/template/preview', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          ...sent, stress: state.stress, devices: pickedDevices(), screen: state.guide.screen,
+          ...sent, stress: state.stress && !live, devices: pickedDevices(), screen: state.guide.screen,
         }),
         signal: previewController.signal,
       });
@@ -810,13 +821,14 @@
       img.alt = render.description || 'Rendered wallpaper preview';
       img.hidden = false;
       shownDrawing = null; // until it is decoded
-      img.decode().then(() => keepThumb(sent.template), () => {}); // replaced by a newer render: that one keeps its own
+      img.decode().then(() => { if (!sent.adjust) keepThumb(sent.template); }, () => {}); // replaced by a newer render: that one keeps its own
       $('.tpl-preview').classList.remove('is-stale');
       showRetry(false);
       state.contrastFixes = render.contrast || [];
       state.preflight = { rendered: true, target: body.target, warnings: render.warnings, kinds: render.kinds || [] };
       showWarnings(render.warnings, null, inSet() ? `No warnings on ${activeEntry().label}.` : null);
-      showStress(body.renders.slice(1));
+      if (!live) showStress(body.renders.slice(1));
+      if (body.adjust) $('#bgArt').classList.toggle('is-covered', !body.adjust.shown);
       state.lastImage = render.image;
       state.lastRendered = sent;
       $('#downloadPreview').disabled = false;
@@ -1133,7 +1145,7 @@
       const resp = await fetch('/api/template/backdrop', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ template: previewable(), values: from.values(), index: i }),
+        body: JSON.stringify({ template: previewable(), values: from.values(), index: i, ...artBody() }),
       });
       body = await readJson(resp);
       if (!resp.ok) {
@@ -1210,6 +1222,7 @@
       const [w, h] = e.target.value.split('x').map(Number);
       state.template.canvas = { width: w, height: h };
       applyCanvasDevices();
+      drawArt();
       schedulePreview();
     });
     ['#canvasWidth', '#canvasHeight'].forEach((sel) => {
@@ -1218,6 +1231,7 @@
         const h = parseInt($('#canvasHeight').value, 10);
         if (w > 0 && h > 0) {
           state.template.canvas = { width: w, height: h };
+          drawArt();
           schedulePreview();
         }
       });
@@ -1227,9 +1241,12 @@
         const kind = $('input[name="bgKind"]:checked').value;
         $('#bgColorRow').hidden = kind !== 'color';
         $('#bgAssetRow').hidden = kind !== 'asset';
+        bgStatus('');
+        endArt(); // says so when changes are lost
         setEditedBackground(kind === 'same' ? null : kind === 'color'
           ? { color: colorOf($('#bgColor')) }
           : { asset: $('#bgAsset').value });
+        drawArt();
         if (kind === 'asset' && !$('#bgAsset').value) return;
         schedulePreview();
       });
@@ -1239,7 +1256,9 @@
       schedulePreview();
     });
     $('#bgAsset').addEventListener('change', (e) => {
+      endArt();
       setEditedBackground({ asset: e.target.value });
+      drawArt();
       schedulePreview();
     });
   }
@@ -1276,6 +1295,340 @@
     const shown = bg || state.template.background || {};
     setAssetSelect($('#bgAsset'), shown.asset || '');
     setSwatch($('#bgColor'), shown.color || '#000000');
+    endArt();
+    drawArt();
+  }
+
+  // ── Background art: crop, darken, blur and tint ────
+  // The background picture, worked on behind the layers. `art` is never in
+  // the template: every render sends it beside the template (`adjust`), and
+  // Save has EWOK keep the result as an ordinary asset, which then is the
+  // background. EWOK notes what each was made from and how (`made` in the
+  // library), so Crop and adjust starts again from the original photo.
+
+  const ART_PLAIN = { x: 0.5, y: 0.5, zoom: 1, darken: 0, blur: 0, tint: { color: '#0B2545', strength: 0 } };
+  const ART_PERCENT = { artX: 'x', artY: 'y', artZoom: 'zoom' }; // shares, shown as percent
+  let art = null; // { source, settings, over, note, changed }: the one being worked on
+  let artBusy = false; // one live render at a time
+  let artAgain = false; // moved during it
+
+  const assetOf = (id) => state.assets.find((a) => a.id === id);
+  const artBody = () => (art ? { adjust: { source: art.source, settings: art.settings } } : {});
+
+  const bgStatus = (text, action) => statusLine($('#bgStatus'), text, action);
+
+  // Start on the background picture: on the photo it was made from, when that
+  // is still in the library, else on the picture as it is.
+  function openArt() {
+    const { asset: id } = editedBackground() || {};
+    const asset = assetOf(id);
+    if (!asset || !canvasSize(activeIndex())) return;
+    const made = asset.made;
+    const again = made && assetOf(made.source) && made.original !== 'gone';
+    showArt({
+      source: again ? made.source : id,
+      settings: clone(again ? made.settings : ART_PLAIN),
+      // Only when nothing else here draws it: the same picture on another canvas keeps its look.
+      over: again && assetUses(id).length < 2 ? id : null,
+      note: !made || made.original === 'there' ? ''
+        : again ? `${made.source} has been replaced since ${id} was made, so this is the new one.`
+          : `The original, ${made.source}, is no longer in the library, so this starts from ${id} as it is.`,
+      changed: Boolean(again && made.original === 'changed'),
+    });
+    queuePreview();
+    $('#bgCropFrame').focus({ preventScroll: true });
+  }
+
+  function showArt(next) {
+    art = next;
+    bgStatus('');
+    const img = $('#bgCropImage');
+    img.onload = drawArt;
+    img.src = `/api/template/assets/${art.source}/view`;
+    drawArt();
+  }
+
+  // Leave it unsaved. Whoever calls this renders again.
+  function endArt() {
+    if (!art) return;
+    const lost = art.changed;
+    art = null;
+    drawArt();
+    drawPreflight();
+    bgStatus(lost ? 'The background changes were not saved.' : '');
+  }
+
+  // The crop, as shares of the photo: utils/background_art.py's crop_box().
+  function artCrop() {
+    const { naturalWidth: w, naturalHeight: h } = $('#bgCropImage');
+    const [cw, ch] = canvasSize(activeIndex());
+    const across = Math.min(w, (h * cw) / ch) / art.settings.zoom;
+    const down = (across * ch) / cw;
+    return { w: across / w, h: down / h, x: (1 - across / w) * art.settings.x, y: (1 - down / h) * art.settings.y };
+  }
+
+  function drawArt() {
+    const { asset: id } = editedBackground() || {};
+    const size = canvasSize(activeIndex());
+    $('#bgAdjust').disabled = !assetOf(id) || !size;
+    $('#bgAdjust').setAttribute('aria-expanded', String(Boolean(art)));
+    if (art && !size) art = null; // nothing to crop to
+    $('#bgArt').hidden = !art;
+    if (!art) return;
+    const { settings } = art;
+    $('#bgArtTitle').textContent = `Adjusting ${art.source}`;
+    const shared = inSet() && !activeIndex()
+      ? state.set.canvases.slice(1).filter((c) => !c.background).map((c) => shortLabel(c.label)) : [];
+    const note = [art.note, shared.length ? `${inWords(shared)} ${shared.length > 1 ? 'show' : 'shows'} this same picture, cropped from its center. `
+      + 'To crop the photo again there, edit that canvas and choose Image.' : ''].filter(Boolean).join(' ');
+    $('#bgArtNote').textContent = note;
+    $('#bgArtNote').hidden = !note;
+    const percent = { artDarken: settings.darken, artBlur: settings.blur, artTint: settings.tint.strength };
+    Object.entries(ART_PERCENT).forEach(([slider, key]) => { percent[slider] = settings[key] * 100; });
+    Object.entries(percent).forEach(([slider, n]) => {
+      const text = `${Math.round(n)}%`;
+      const input = $(`#${slider}`);
+      input.value = String(Math.round(n));
+      input.setAttribute('aria-valuetext', text);
+      $(`output[for="${slider}"]`).textContent = text;
+    });
+    if (colorOf($('#artTintColor')) !== settings.tint.color) setSwatch($('#artTintColor'), settings.tint.color);
+    $('#artSaveText').textContent = art.over ? `Save over ${art.over}` : 'Save background';
+    $('#artSaveNew').hidden = !art.over;
+    drawCrop();
+  }
+
+  function drawCrop() {
+    const img = $('#bgCropImage');
+    const frame = $('#bgCropFrame');
+    frame.hidden = !img.naturalWidth;
+    if (frame.hidden) return;
+    const crop = artCrop();
+    Object.assign(frame.style, { left: `${crop.x * 100}%`, top: `${crop.y * 100}%`,
+      width: `${crop.w * 100}%`, height: `${crop.h * 100}%` });
+    // A slider whose crop has no room to move that way is off, and says so.
+    [['artX', crop.w], ['artY', crop.h]].forEach(([slider, size]) => {
+      $(`#${slider}`).disabled = size > 0.999;
+      if (size > 0.999) $(`output[for="${slider}"]`).textContent = 'No room';
+    });
+    const source = assetOf(art.source);
+    const [cw] = canvasSize(activeIndex());
+    const real = source ? Math.max(source.width, source.height) / Math.max(img.naturalWidth, img.naturalHeight) : 1;
+    const larger = cw / (crop.w * img.naturalWidth * real);
+    const say = 'Drag the frame to choose the part that shows.'
+      + (larger > 1.25 ? ` This part is enlarged ${larger.toFixed(1)} times, so it may look soft.` : '');
+    if ($('#bgCropSay').textContent !== say) $('#bgCropSay').textContent = say;
+  }
+
+  function changeArt(change) {
+    if (!art) return;
+    Object.assign(art.settings, change);
+    const first = !art.changed;
+    art.changed = true;
+    drawArt();
+    if (first) drawPreflight();
+    bgStatus('');
+    liveArt();
+  }
+
+  // Render while it moves, one at a time, and always the last move.
+  async function liveArt() {
+    if (artBusy) {
+      artAgain = true;
+      return;
+    }
+    artBusy = true;
+    $('#bgArt').dataset.busy = 'yes';
+    do {
+      artAgain = false;
+      await renderPreview(true);
+    } while (artAgain && art);
+    artBusy = false;
+    delete $('#bgArt').dataset.busy;
+    if (state.stress && art) queuePreview(); // the stress renders, once it rests
+  }
+
+  // Move the crop by a share of the photo. Where it has no room, it stays.
+  function moveCrop(dx, dy, from = { ...art.settings }) {
+    const crop = artCrop();
+    const to = (key, size, by) => (size > 0.999 ? from[key] : Math.min(Math.max(from[key] + by / (1 - size), 0), 1));
+    changeArt({ x: to('x', crop.w, dx), y: to('y', crop.h, dy) });
+  }
+
+  function dragCrop(event) {
+    if (event.button !== 0 || !art) return;
+    const frame = event.currentTarget;
+    const from = { ...art.settings };
+    const { width, height } = $('#bgCropImage').getBoundingClientRect();
+    frame.setPointerCapture(event.pointerId);
+    event.preventDefault(); // no text selection while dragging
+    frame.focus({ preventScroll: true });
+    const move = (e) => art && moveCrop((e.clientX - event.clientX) / width, (e.clientY - event.clientY) / height, from);
+    const end = () => {
+      frame.removeEventListener('pointermove', move);
+      frame.removeEventListener('pointerup', end);
+      frame.removeEventListener('pointercancel', end);
+    };
+    frame.addEventListener('pointermove', move);
+    frame.addEventListener('pointerup', end);
+    frame.addEventListener('pointercancel', end);
+  }
+
+  function cropKey(event) {
+    if (!art || event.metaKey || event.ctrlKey) return;
+    const dir = KEYS[event.key];
+    const zoom = { '+': 0.1, '=': 0.1, '-': -0.1 }[event.key];
+    if (!dir && !zoom) return;
+    event.preventDefault();
+    const step = event.shiftKey ? 0.05 : 0.01;
+    if (dir) moveCrop(dir[0] * step, dir[1] * step);
+    else changeArt({ zoom: Math.min(Math.max(art.settings.zoom + zoom, 1), 4) });
+  }
+
+  async function saveArt(asNew) {
+    const [width, height] = canvasSize(activeIndex());
+    const panel = $('#bgArt');
+    const pressed = asNew ? $('#artSaveNew') : $('#artSave');
+    const mine = art;
+    const failed = (why) => {
+      panel.inert = false;
+      bgStatus(`Not saved: ${why}`);
+      if (art === mine) pressed.focus();
+    };
+    panel.inert = true; // what is saved is what the sliders say
+    bgStatus('Saving…');
+    let body;
+    try {
+      const resp = await fetch('/api/template/backgrounds', jsonPost({
+        source: mine.source, canvas: { width, height }, settings: mine.settings, over: asNew ? null : mine.over }));
+      body = await readJson(resp);
+      if (!resp.ok) {
+        failed(body.error || SERVER_TROUBLE);
+        return;
+      }
+    } catch (err) {
+      failed('could not reach EWOK.');
+      return;
+    }
+    panel.inert = false;
+    state.assets = [...state.assets.filter((a) => a.id !== body.id), body];
+    if (art !== mine) { // another template was opened meanwhile
+      bgStatus(`Kept in the library as ${body.id}.`);
+      await loadAssets();
+      return;
+    }
+    art = null;
+    setEditedBackground({ asset: body.id });
+    drawBackground();
+    schedulePreview();
+    drawPreflight();
+    $('#bgAdjust').focus();
+    if (body.replaced) {
+      bgStatus(`Saved over ${body.id}.`, { text: 'Undo', label: `Put the older ${body.id} back`, run: () => undoSaveOver(body.id) });
+    } else {
+      bgStatus(`Saved as ${body.id}. Crop and adjust changes it again, from the original photo.`);
+    }
+    await loadAssets();
+  }
+
+  async function undoSaveOver(id) {
+    try {
+      const gone = await fetch(`/api/template/assets/${id}`, { method: 'DELETE' });
+      const back = gone.ok && await fetch(`/api/template/assets/${id}/restore`, { method: 'POST' });
+      await loadAssets();
+      schedulePreview();
+      bgStatus(back && back.ok ? `The older ${id} is back.` : `Not undone: look for ${id} under Assets, Recently deleted.`);
+    } catch (err) {
+      bgStatus('Not undone: could not reach EWOK.');
+    }
+  }
+
+  // A download holds the saved background, not the one on screen: say so
+  // rather than hand over something else than the preview shows.
+  function artWaits() {
+    if (!art || !art.changed) return false;
+    ioStatus('Not downloaded: the background changes are not saved yet. Save or cancel them first.');
+    showArtPanel();
+    return true;
+  }
+
+  function showArtPanel() {
+    $('#canvasSection').open = true;
+    $('#artSave').focus();
+  }
+
+  async function uploadBackground(file) {
+    const id = await uploadAsset(file, bgStatus);
+    if (!id) return;
+    endArt();
+    setEditedBackground({ asset: id });
+    drawBackground();
+    schedulePreview();
+    openArt();
+  }
+
+  // The photo editor's Use as template background leaves the asset's id here
+  // and opens this page, in the same tab.
+  const PHOTO_KEY = 'ewok-use-background';
+
+  function photoWaiting() {
+    const id = readStored(sessionStorage, PHOTO_KEY);
+    return typeof id === 'string' ? id : null;
+  }
+
+  async function takePhoto(id) {
+    if (!id) return;
+    try { sessionStorage.removeItem(PHOTO_KEY); } catch (err) { /* asked once more on the next load */ }
+    if (!assetOf(id)) await loadAssets().catch(() => {});
+    if (!assetOf(id)) {
+      ioStatus(`${id} is not in the library any more, so the background is as it was.`);
+      return;
+    }
+    recordHistory();
+    setEditedBackground({ asset: id });
+    drawBackground();
+    schedulePreview();
+    recordHistory(); // one step, so Undo takes it back
+    $('#canvasSection').open = true;
+    const where = inSet() ? ` on ${activeEntry().label}` : '';
+    ioStatus(`${id} is now the background of ${draftName(state.template)}${where}.`,
+      { text: 'Undo', label: `Undo using ${id} as the background`, run: undo });
+  }
+
+  function bindArt() {
+    $('#bgAdjust').addEventListener('click', () => { if (!art) openArt(); });
+    $('#bgFile').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (file) uploadBackground(file);
+    });
+    Object.entries(ART_PERCENT).forEach(([slider, key]) => {
+      $(`#${slider}`).addEventListener('input', (e) => changeArt({ [key]: Number(e.target.value) / 100 }));
+    });
+    $('#artDarken').addEventListener('input', (e) => changeArt({ darken: Number(e.target.value) }));
+    $('#artBlur').addEventListener('input', (e) => changeArt({ blur: Number(e.target.value) }));
+    $('#artTint').addEventListener('input', (e) => art
+      && changeArt({ tint: { ...art.settings.tint, strength: Number(e.target.value) } }));
+    $('#artTintColor').addEventListener('input', (e) => art
+      && changeArt({ tint: { ...art.settings.tint, color: colorOf(e.target).slice(0, 7) } }));
+    $('#bgCropFrame').addEventListener('pointerdown', dragCrop);
+    $('#bgCropFrame').addEventListener('keydown', cropKey);
+    // A click beside the frame brings its middle there.
+    $('#bgCrop').addEventListener('click', (e) => {
+      if (!art || e.target !== $('#bgCropImage')) return;
+      const r = e.target.getBoundingClientRect();
+      const crop = artCrop();
+      moveCrop((e.clientX - r.left) / r.width - crop.x - crop.w / 2, (e.clientY - r.top) / r.height - crop.y - crop.h / 2);
+    });
+    $('#artSave').addEventListener('click', () => saveArt(false));
+    $('#artSaveNew').addEventListener('click', () => saveArt(true));
+    $('#artReset').addEventListener('click', () => changeArt(clone(ART_PLAIN)));
+    $('#artCancel').addEventListener('click', () => {
+      art.changed = false; // asked for, so nothing was lost
+      endArt();
+      queuePreview();
+      $('#bgAdjust').focus();
+    });
   }
 
   // ── Assets ─────────────────────────────────────────
@@ -1547,6 +1900,11 @@
     // select, so a missing id survives a library reload.
     const bg = editedBackground() || {};
     setAssetSelect($('#bgAsset'), bg.asset || $('#bgAsset').value);
+    if (art && state.assetsKnown && !assetOf(art.source)) {
+      endArt();
+      queuePreview();
+    }
+    drawArt();
     drawLayers();
     drawProperties();
     if (state.template.roles) drawVariants();
@@ -1618,7 +1976,10 @@
 
   async function deleteAsset(id) {
     const uses = assetUses(id);
-    if (uses.length && !confirm(`${id} is used by ${inWords(uses)}. Delete it anyway?`)) return;
+    const from = state.assets.filter((a) => a.made && a.made.source === id).map((a) => a.id);
+    const why = [uses.length && `${id} is used by ${inWords(uses)}.`,
+      from.length && `${inWords(from)} ${from.length > 1 ? 'were' : 'was'} made from ${id}, and can't be cropped again without it.`].filter(Boolean);
+    if (why.length && !confirm(`${why.join(' ')} Delete it anyway?`)) return;
     try {
       const resp = await fetch(`/api/template/assets/${id}`, { method: 'DELETE' });
       if (resp.status === 404) {
@@ -1665,11 +2026,12 @@
     return confirm(`${id} is already in the library${where}. Replace it?`);
   }
 
-  async function uploadAsset(file) {
+  // The new asset's id, or null. say: the line that tells how it went.
+  async function uploadAsset(file, say = assetStatus) {
     const id = assetIdFromName(file.name);
     if (id && !confirmReplace(id)) {
-      assetStatus(`Not uploaded: kept the existing asset ${id}.`);
-      return;
+      say(`Not uploaded: kept the existing asset ${id}.`);
+      return null;
     }
     const replacing = Boolean(id) && state.assets.some((a) => a.id === id);
     const form = new FormData();
@@ -1678,16 +2040,18 @@
       const resp = await fetch('/api/template/assets', { method: 'POST', body: form });
       const body = await readJson(resp);
       if (!resp.ok) {
-        assetStatus(`Upload failed: ${body.error}`);
-        return;
+        say(`Upload failed: ${body.error}`);
+        return null;
       }
       // Known at once, so a second upload of the same id asks before the library has reloaded.
       state.assets = [...state.assets.filter((a) => a.id !== body.id), body];
-      assetStatus(replacing ? `Replaced asset ${body.id}.` : `Uploaded asset ${body.id}.`);
+      say(replacing ? `Replaced asset ${body.id}.` : `Uploaded asset ${body.id}.`);
       await loadAssets();
       if (replacing) schedulePreview();
+      return body.id;
     } catch (err) {
-      assetStatus('Upload failed: could not reach EWOK.');
+      say('Upload failed: could not reach EWOK.');
+      return null;
     }
   }
 
@@ -5295,6 +5659,7 @@
     $('#canvasWidth').value = t.canvas ? t.canvas.width : '';
     $('#canvasHeight').value = t.canvas ? t.canvas.height : '';
     applyCanvasDevices();
+    if (!art) bgStatus(''); // it was about the design that left
     drawBackground();
     state.roleLabels = roleLabels;
     drawSet();
@@ -5390,6 +5755,7 @@
     // Both server exports: the template goes to EWOK, a file comes back.
     // A failure, including EWOK no longer running, is said in words.
     const exportVia = (url, ext, done) => async () => {
+      if (artWaits()) return;
       const t = exportable();
       const sent = downloadOf();
       let resp;
@@ -5426,6 +5792,7 @@
     const bundleExport = exportVia('/api/template/export', 'zip', "copy its files into Brander's assets folder.");
     // A set is one download: a template per canvas, the set to open again, and the assets.
     const setExport = async () => {
+      if (artWaits()) return;
       const tset = exportableSet();
       const sent = downloadOf();
       const file = `${slug(tset.name)}-set.zip`;
@@ -5454,6 +5821,7 @@
     $('#downloadBundle').addEventListener('click', () => (inSet() ? setExport() : bundleExport()));
     $('#downloadSet').addEventListener('click', setExport);
     $('#downloadJson').addEventListener('click', () => {
+      if (artWaits()) return;
       if (inSet()) {
         const tset = exportableSet();
         saveBlob(new Blob([JSON.stringify(tset, null, 2) + '\n'], { type: 'application/json' }), `${slug(tset.name)}.set.json`);
@@ -5576,6 +5944,10 @@
     }
     lines.push(fleetLine());
     if (p && p.rendered) lines.push(warningLine(p));
+    if (art && art.changed) {
+      lines.push({ state: 'warn', text: 'Background changes not saved yet',
+        action: ['Show', () => { closePreflight(); showArtPanel(); }] });
+    }
     const missing = missingAssetIds();
     if (!state.assetsKnown) lines.push({ state: 'info', text: 'Asset library not loaded yet' });
     else if (missing.length) {
@@ -6885,7 +7257,7 @@
   // words. It covers the action bar, which comes back when the field is left.
 
   const oneColumn = window.matchMedia('(max-width: 900px)'); // as in template.css
-  const STRIP_FIELDS = '.tpl-controls :is(input:not([type="file"]), select, textarea)';
+  const STRIP_FIELDS = '.tpl-controls :is(input:not([type="file"]), select, textarea, .tpl-crop-frame)';
   let stripState = 'busy';
 
   // The part of the window a person can see: with the keyboard up it is
@@ -7019,6 +7391,7 @@
   function init() {
     $$('input[type="color"][data-hex-name]').forEach((swatch) => attachHex(swatch, swatch.dataset.hexName, { alpha: true }));
     bindCanvas();
+    bindArt();
     bindAssets();
     bindLayerButtons();
     bindProperties();

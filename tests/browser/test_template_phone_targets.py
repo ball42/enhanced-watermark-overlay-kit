@@ -228,6 +228,18 @@ def a_box_held_inside(page, tmp_path):
     assert "at most" in page.inner_text("#boxNote")
 
 
+def background_art(page, tmp_path):
+    page.check('input[name="bgKind"][value="asset"]')
+    page.set_input_files("#bgFile", {"name": "front-lobby-at-dawn.png", "mimeType": "image/png",
+                                     "buffer": make_test_image(800, 600, (40, 120, 200)).getvalue()})
+    page.wait_for_selector("#bgArt")
+    page.click("#artSave")
+    page.wait_for_selector("#bgArt", state="hidden")
+    page.wait_for_function("!document.querySelector('#bgAdjust').disabled")
+    page.click("#bgAdjust")  # with Save over and Save as new
+    page.wait_for_function("document.querySelector('#bgCropImage').naturalWidth > 0")
+
+
 def roles(page, tmp_path):
     page.check("#rolesOn")
 
@@ -321,7 +333,7 @@ def shelf_not_saved(page, tmp_path):
 STATES = [as_first_opened, shelf_empty, shelf_cards, shelf_removed, shelf_versions, shelf_not_saved, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
           a_layer("panel"), zoomed_in, on_device, color_blind_view, more_menu, preflight, downloads, downloads_cleared, shelf_of_this_browser,
           deleted_assets, photos_with_a_place, devices_tab, stress_tab,
-          warnings_and_saved_sample, a_bad_and_a_clear_colour, a_box_held_inside, roles, a_set, a_device_list, a_name_tried,
+          warnings_and_saved_sample, a_bad_and_a_clear_colour, a_box_held_inside, background_art, roles, a_set, a_device_list, a_name_tried,
           a_name_tried_with_no_list]
 
 
