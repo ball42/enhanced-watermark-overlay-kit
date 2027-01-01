@@ -653,6 +653,7 @@
     $('#redoButton').addEventListener('click', redo);
     document.addEventListener('keydown', (e) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== 'z') return;
+      if (!$('#proofSheet').hidden) return; // the design is out of sight
       // In a field, Cmd/Ctrl+Z is the browser's own undo of the typing.
       const el = e.target;
       if (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return;
@@ -3824,7 +3825,7 @@
   // The file is parsed here; its rows go to /api/template/preview-batch for
   // this check only. Devices with warnings are listed first.
 
-  const FLEET_MAX = 200;
+  const FLEET_MAX = 300;
   const FLEET_KEY = 'ewok-fleet';
   let fleet = [];
   let fleetLines = []; // the line each device starts on in its file
@@ -3959,6 +3960,7 @@
   let fleetListId = 0;
   let fleetLast = null; // { listId, counts } of the last complete check
   let fleetChecked = null; // the template as last checked, for layer names
+  let fleetShown = null; // the list the results are from: { asked, note, at, name }
 
   function showFleetProgress(done, total) {
     const bar = $('#fleetProgressBar');
@@ -4008,6 +4010,8 @@
     const devices = fleet;
     const lines = fleetLines;
     const listId = fleetListId;
+    const note = fleetNote.trim();
+    const name = state.template.name;
     const signature = fleetTemplate();
     const subject = JSON.parse(signature);
     const template = subject.set ? subject.set.template : subject.template;
@@ -4017,6 +4021,7 @@
     let failure = null;
     $('#fleetRecheck').disabled = true;
     $('#fleetStaleRecheck').disabled = true;
+    $('#fleetProof').disabled = true;
     const onCanvases = canvases ? ` on ${canvases.length} canvases` : '';
     fleetStatus(`${fleetNote}Checking ${plural(devices.length, 'device')}${onCanvases}…`);
     showFleetProgress(0, devices.length);
@@ -4051,6 +4056,7 @@
             results.push(result);
           });
           showFleetProgress(results.length, devices.length);
+          fleetShown = { asked: devices.length, note, at: Date.now(), name };
           showFleetResults(results, template, signature, readablePx, null, canvases);
         }
       } catch (err) {
@@ -4068,6 +4074,8 @@
         $('#fleetProgress').hidden = true;
         $('#fleetRecheck').disabled = false;
         $('#fleetStaleRecheck').disabled = false;
+        $('#fleetProof').disabled = false;
+        if (!$('#proofSheet').hidden) drawProof(); // a check after an edit, answered with the sheet open
         drawPreflight();
       }
     }
@@ -4849,6 +4857,191 @@
     fleetStatus(`Saved ${name}: ${plural(rows.length, 'device')}${$('#fleetStale').hidden ? '' : ', from the check before your last edit'}.`);
   }
 
+  // ── Proof sheet: the check as a page to print or send ──
+  // It takes the designer's place, so the page prints as the sheet alone and
+  // the design is as it was on the way back. Its words are made once, in
+  // proofModel(): the page draws them, and EWOK sets the same ones in the PDF.
+
+  let proofBuilding = null; // the one building shown, or null for every one
+  let proofFrom = 0; // how far down the designer was
+
+  const fitWords = (n, warned) => {
+    if (warned) return `${warned.toLocaleString()} ${warned === 1 ? 'needs' : 'need'} attention`;
+    return n === 1 ? 'fits' : 'all fit';
+  };
+
+  // What a device's caption says: the first problem a designer would fix.
+  function proofState(r) {
+    if (!r.warnings.length) return 'Fits';
+    const kinds = Object.keys(FLEET_KINDS).filter((k) => r.kinds.includes(k));
+    const more = kinds.length - 1;
+    return FLEET_KINDS[kinds[0] || 'other'][0] + (more > 0 ? `, and ${more} more` : '');
+  }
+
+  // [name, its devices in file order], by name; those with no building last.
+  function proofBuildings() {
+    const groups = new Map();
+    [...fleetResults].sort((a, b) => a.row - b.row).forEach((r) => {
+      const name = fleetBuilding(r);
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(r);
+    });
+    const last = (name) => name === 'No building';
+    return [...groups].sort(([a], [b]) => last(a) - last(b) || a.localeCompare(b, undefined, { numeric: true }));
+  }
+
+  // The design's name now, or as it was checked once the pictures are not of
+  // the design on screen: New template or Open may have put another there.
+  const proofTitle = () => ($('#fleetStale').hidden ? state.template.name : fleetShown.name) || 'Untitled template';
+
+  function proofModel() {
+    const every = proofBuildings();
+    const shown = every.filter(([name]) => proofBuilding === null || name === proofBuilding);
+    const sum = (rows) => {
+      const warned = rows.filter((r) => r.warnings.length).length;
+      return { count: plural(rows.length, 'device'), ok: !warned, summary: fitWords(rows.length, warned) };
+    };
+    const { asked, note, at } = fleetShown;
+    const notes = [];
+    if (!$('#fleetStale').hidden) notes.push('Out of date: the template changed after this check.');
+    if (fleetResults.length < asked) {
+      notes.push(`${(asked - fleetResults.length).toLocaleString()} of ${plural(asked, 'device')} are not here: the check stopped before them.`);
+    }
+    if (note) notes.push(note);
+    const day = new Date(at).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' });
+    return {
+      title: proofTitle(),
+      ...sum(shown.flatMap(([, rows]) => rows)),
+      facts: shown.length > 1 ? `${shown.length} buildings · checked ${day}` : `Checked ${day}`,
+      notes,
+      groups: shown.map(([name, rows]) => ({
+        name: every.length === 1 && name === 'No building' ? 'All devices' : name,
+        ...sum(rows),
+        devices: rows.map((r) => ({
+          name: r.label, ok: !r.warnings.length, state: proofState(r), thumb: r.thumb,
+          on: fleetCanvases && r.thumb_canvas != null ? `Shown on ${shortLabel(fleetCanvases[r.thumb_canvas].label)}` : '',
+        })),
+      })),
+    };
+  }
+
+  // "✓ Fits" or "⚠ Text cut off": the sign is never alone, and never only a colour.
+  function proofMark(ok, words, className = '') {
+    const line = el('span', className);
+    const sign = el('span', `tpl-proof-sign ${ok ? 'is-fit' : 'is-warn'}`, ok ? '✓' : '⚠');
+    sign.setAttribute('aria-hidden', 'true');
+    line.append(sign, ` ${words}`);
+    return line;
+  }
+
+  function drawProof() {
+    const every = proofBuildings();
+    if (!every.some(([name]) => name === proofBuilding)) proofBuilding = null;
+    const pick = $('#proofBuilding');
+    pick.replaceChildren(new Option(`All buildings (${fleetResults.length.toLocaleString()})`, ''),
+      ...every.map(([name, rows], i) => new Option(`${name} (${rows.length.toLocaleString()})`, String(i))));
+    pick.selectedIndex = every.findIndex(([name]) => name === proofBuilding) + 1;
+    $('#proofPick').hidden = every.length < 2;
+
+    const sheet = proofModel();
+    $('#proofHeading').textContent = sheet.title;
+    $('#proofCount').replaceChildren(`${sheet.count} · `, proofMark(sheet.ok, sheet.summary));
+    $('#proofFacts').textContent = sheet.facts;
+    $('#proofNotes').hidden = !sheet.notes.length;
+    $('#proofNotes').replaceChildren(...sheet.notes.map((text) => {
+      const li = el('li');
+      li.append(proofMark(false, text));
+      return li;
+    }));
+    $('#proofWall').replaceChildren(...sheet.groups.map((g) => {
+      const section = el('section', 'tpl-proof-site');
+      const head = el('div', 'tpl-proof-head');
+      const sum = el('p', '', `${g.count} · `);
+      sum.append(proofMark(g.ok, g.summary));
+      head.append(el('h2', '', g.name), sum);
+      const wall = el('ul');
+      wall.append(...g.devices.map((d) => {
+        const li = el('li');
+        const img = el('img');
+        img.alt = ''; // the caption names the device and says how it did
+        img.src = d.thumb;
+        li.append(img, el('span', 'tpl-proof-name', d.name), proofMark(d.ok, d.state, 'tpl-proof-state'));
+        if (d.on) li.append(el('span', 'tpl-proof-on', d.on));
+        return li;
+      }));
+      section.append(head, wall);
+      return section;
+    }));
+    // Wallpapers wider than tall get fewer in a row, here as in the PDF.
+    const first = $('#proofWall img');
+    first.decode().then(() => $('#proofWall').classList.toggle('is-wide', first.naturalWidth > first.naturalHeight), () => {});
+  }
+
+  function showProof() {
+    if (fleetRun || !fleetResults.length) return;
+    proofBuilding = fleetFilter.startsWith('building:') ? fleetFilter.slice(9) : null;
+    $('#proofStatus').textContent = '';
+    drawProof();
+    proofFrom = window.scrollY;
+    $('#proofSheet').hidden = false;
+    document.body.classList.add('is-proof');
+    window.scrollTo(0, 0);
+    $('#proofHeading').focus({ preventScroll: true });
+  }
+
+  function hideProof() {
+    $('#proofSheet').hidden = true;
+    document.body.classList.remove('is-proof');
+    $('#proofWall').replaceChildren(); // up to 300 pictures
+    window.dispatchEvent(new Event('resize')); // the window may have changed size while the designer was away
+    window.scrollTo(0, proofFrom);
+    $('#fleetProof').focus({ preventScroll: true });
+  }
+
+  const proofName = () => [proofTitle(), proofBuilding, 'proof sheet'].filter(Boolean).map(slug).join('-');
+
+  async function downloadProof() {
+    const button = $('#proofDownload');
+    const say = (text) => { $('#proofStatus').textContent = text; };
+    const sheet = proofModel();
+    const name = `${proofName()}.pdf`;
+    button.disabled = true;
+    say('Making the PDF…');
+    try {
+      const resp = await fetch('/api/template/proof-sheet.pdf', jsonPost(sheet));
+      if (!resp.ok) {
+        say(`Not saved: ${(await readJson(resp)).error || SERVER_TROUBLE}`);
+        return;
+      }
+      saveBlob(await resp.blob(), name);
+      say(`Saved ${name}: ${sheet.count} on ${plural(Number(resp.headers.get('X-Proof-Pages')), 'page')}.`);
+    } catch (err) {
+      say('Not saved: could not reach EWOK. Is it still running?');
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  function bindProof() {
+    $('#fleetProof').addEventListener('click', showProof);
+    $('#proofBack').addEventListener('click', hideProof);
+    $('#proofDownload').addEventListener('click', downloadProof);
+    $('#proofBuilding').addEventListener('change', (e) => {
+      proofBuilding = e.target.value === '' ? null : proofBuildings()[Number(e.target.value)][0];
+      $('#proofStatus').textContent = '';
+      drawProof();
+    });
+    $('#proofPrint').addEventListener('click', () => {
+      const title = document.title;
+      document.title = proofName(); // what the print window calls a PDF it saves
+      window.addEventListener('afterprint', () => { document.title = title; }, { once: true });
+      window.print();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !$('#proofSheet').hidden && e.target.tagName !== 'SELECT') hideProof();
+    });
+  }
+
   // ── Check after each edit ──
   const FLEET_AUTO_DELAY = 1500;
   let fleetAutoTimer = null;
@@ -5020,6 +5213,7 @@
     $('#fleetStaleRecheck').addEventListener('click', checkFleet);
     $('#fleetStop').addEventListener('click', stopFleet);
     $('#fleetReport').addEventListener('click', fleetReport);
+    bindProof();
     $('#fleetAuto').addEventListener('change', (e) => setFleetAuto(e.target.checked));
   }
 

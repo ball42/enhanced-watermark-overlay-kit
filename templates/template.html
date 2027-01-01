@@ -396,7 +396,7 @@
                             <p class="tpl-hint">Saved devices stay in this browser. They are never part of a download.</p>
                         </div>
                         <h3 class="tpl-subheading">Your devices</h3>
-                        <p class="tpl-hint">Check the template against a device list, such as a Jamf Pro inventory export. The header row names the values (<code>device_name</code>, <code>asset_tag</code>, <code>location.building</code>). Up to 200 rows. EWOK keeps nothing from the file unless you turn on Remember, which keeps it in this browser only.</p>
+                        <p class="tpl-hint">Check the template against a device list, such as a Jamf Pro inventory export. The header row names the values (<code>device_name</code>, <code>asset_tag</code>, <code>location.building</code>). Up to 300 rows. EWOK keeps nothing from the file unless you turn on Remember, which keeps it in this browser only.</p>
                         <div class="tpl-row">
                             <label class="rb-btn rb-btn--outline ewok-btn--neutral tpl-file-btn">
                                 <i class="fas fa-file-csv" aria-hidden="true"></i> Load devices from CSV
@@ -450,7 +450,7 @@
                                 <h4 class="tpl-fleet-subhead" id="fleetBuildingsHeading" hidden>By building</h4>
                                 <ul class="tpl-fleet-kinds" id="fleetBuildings" aria-labelledby="fleetBuildingsHeading"></ul>
                                 <dl class="tpl-fleet-facts" id="fleetFacts"></dl>
-                                <p class="tpl-fleet-report"><button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="fleetReport"><i class="fas fa-file-arrow-down" aria-hidden="true"></i> Download report (.csv)</button></p>
+                                <p class="tpl-fleet-report"><button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="fleetProof"><i class="fas fa-images" aria-hidden="true"></i> Proof sheet</button> <button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="fleetReport"><i class="fas fa-file-arrow-down" aria-hidden="true"></i> Download report (.csv)</button></p>
                             </div>
                         </section>
                         <ol id="fleetSheet" class="tpl-fleet"></ol>
@@ -682,6 +682,29 @@
                 <p class="tpl-downloads-foot"><button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="downloadsClear"><i class="fas fa-trash" aria-hidden="true"></i> Clear the list</button></p>
             </dialog>
         </div>
+
+        {# The device check as a page to print or send: it takes the designer's place while it is open (showProof() in template.js). #}
+        <section class="tpl-proof" id="proofSheet" aria-labelledby="proofHeading" hidden>
+            <div class="tpl-proof-bar" id="proofBar">
+                <button type="button" class="rb-btn rb-btn--outline ewok-btn--neutral" id="proofBack"><i class="fas fa-arrow-left" aria-hidden="true"></i> Back to the design</button>
+                <div class="tpl-proof-pick" id="proofPick">
+                    <label for="proofBuilding">Building</label>
+                    <select id="proofBuilding"></select>
+                </div>
+                <button type="button" class="rb-btn rb-btn--outline ewok-btn--neutral" id="proofPrint"><i class="fas fa-print" aria-hidden="true"></i> Print</button>
+                <button type="button" class="rb-btn" id="proofDownload"><i class="fas fa-file-arrow-down" aria-hidden="true"></i> Download PDF</button>
+                <p class="tpl-status" id="proofStatus" role="status"></p>
+            </div>
+            <div class="tpl-proof-paper" id="proofPaper">
+                <header class="tpl-proof-cover" id="proofCover">
+                    <p class="tpl-proof-kind">Proof sheet</p>
+                    <h1 id="proofHeading" tabindex="-1"></h1>
+                    <p class="tpl-proof-line"><span id="proofCount"></span> <span class="tpl-proof-facts" id="proofFacts"></span></p>
+                    <ul class="tpl-proof-notes" id="proofNotes"></ul>
+                </header>
+                <div id="proofWall"></div>
+            </div>
+        </section>
     </main>
 
     <script src="{{ static_v('js/hex-field.js') }}"></script>
