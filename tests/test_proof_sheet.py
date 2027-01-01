@@ -134,3 +134,35 @@ def test_the_page_checks_as_many_devices_as_a_sheet_holds():
     from pathlib import Path
     script = (Path(__file__).resolve().parent.parent / "static/js/template.js").read_text(encoding="utf-8")
     assert f"const FLEET_MAX = {PROOF_MAX};" in script
+
+
+# --- Names the PDF's font can't print -----------------------------------------
+
+CANT = "/api/template/proof-sheet/unprintable"
+
+
+def test_the_names_the_pdf_cannot_print_are_told_apart(client):
+    texts = ["Front Desk 01", "受付 1", "קבלה", "Café Zoë Ünal", "Приёмная", "a\nb\xa0c", "", "受付 1"]
+    resp = client.post(CANT, json={"texts": texts})
+    assert resp.status_code == 200
+    assert resp.get_json() == {"texts": ["受付 1", "קבלה"]}
+
+
+@pytest.mark.parametrize("body", [None, [], {}, {"texts": "x"}, {"texts": [1]}, {"texts": ["x" * 501]},
+                                  {"texts": ["x"] * 2000}])
+def test_a_list_of_names_that_is_not_one_is_refused(client, body):
+    resp = client.post(CANT, json=body)
+    assert resp.status_code == 400
+    assert resp.get_json()["error"]
+
+
+def test_the_pdf_itself_says_it_shows_boxes(client, monkeypatch):
+    seen = []
+    make = proof_sheet.make
+    monkeypatch.setattr(proof_sheet, "make", lambda made: seen.append(made["notes"]) or make(made))
+    for name in ("Front Desk 01", "受付 1"):
+        groups = [{"name": "North Hall", "ok": True, "count": "1 device", "summary": "fits", "devices": [device(name)]}]
+        assert client.post(URL, json=sheet(groups)).status_code == 200
+    assert seen[0] == []
+    assert seen[1] == ["This PDF can't print every character in 1 of its names: it shows boxes there. "
+                       "Print the sheet from EWOK to get them all."]

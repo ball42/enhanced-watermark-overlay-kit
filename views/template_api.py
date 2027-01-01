@@ -37,6 +37,7 @@ from wallrender.roles import resolve
 from wallrender.variables import substitute
 from wallrender.schema import ASSET_ID, MAX_PIXELS, MAX_SIDE, newer_than
 from utils import background_art, color_vision, heic, photo_details, proof_sheet, shelf
+from utils.icon_area import icon_notes
 from utils.pillow_target import pillow_check
 from views.api import safe_filepath, temp_folder
 
@@ -195,7 +196,9 @@ def _render_one(template, values, assets, label, devices=(), screen="lock", widt
             "description": _describe(template, values, image.size, hidden),
             "warnings": warnings, "kinds": [warning_kind(w) for w in warnings],
             "contrast": _contrast_fixes(fits, image.height),
-            "device_warnings": fit_warnings(template, image.size, list(devices), screen)}
+            "device_warnings": fit_warnings(template, image.size, list(devices), screen),
+            # Not a warning: which icons a device has, and where, nobody knows here.
+            "icon_notes": icon_notes(template, image.size, devices) if screen == "home" else []}
 
 
 # The fixes a low-contrast warning offers. Each is held to the worst part of
@@ -827,14 +830,16 @@ def _library_files():
 
 @template_bp.route("/assets.zip", methods=["GET"])
 def download_library():
-    """The whole library as one .zip: a copy to keep somewhere else."""
+    """The whole library as one .zip: a copy to keep somewhere else. A saved
+    background carries what it was made from and how, which upload_asset() reads."""
     files = list(_library_files())
     if not files:
         return jsonify({"error": "The asset library is empty."}), 404
     buffer = io.BytesIO()
+    noted, cleaned = _made(), cleaned_digests()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as library:  # PNG and JPEG are compressed already
         for _asset_id, path in files:
-            _add_picture(library, path)
+            _add_picture(library, path, _note_to_send(noted.get(_digest(path)), cleaned) if noted else None)
     buffer.seek(0)
     return send_file(buffer, mimetype="application/zip", as_attachment=True,
                      download_name=f"ewok-asset-library-{time.strftime('%Y-%m-%d')}.zip")
@@ -850,6 +855,7 @@ def upload_asset():
         return jsonify({"error": "Asset ids use lowercase letters, digits, - and _ "
                                  "(at most 64)."}), 400
     data = upload.read()
+    note = background_art.note_in(data)
     if heic.is_heic(data):  # an iPhone photo: kept as a JPEG, which wallrender reads
         try:
             data, _ = heic.convert(data)
@@ -858,6 +864,8 @@ def upload_asset():
     stored, error = _store_asset(asset_id, data)
     if error:
         return jsonify({"error": error}), 400
+    if note is not None:
+        _take_note(asset_id, note)
     return jsonify(stored), 201
 
 
@@ -894,9 +902,12 @@ def _to_send(path):
     return photo_details.strip(_read(path))
 
 
-def _add_picture(bundle, path):
+def _add_picture(bundle, path, note=None):
+    data = _to_send(path)
+    if note and data.startswith(photo_details.JPEG_START):
+        data = background_art.with_note(data, note)
     entry = zipfile.ZipInfo.from_file(path, os.path.basename(path), strict_timestamps=False)
-    bundle.writestr(entry, _to_send(path), bundle.compression)
+    bundle.writestr(entry, data, bundle.compression)
 
 
 def _store_asset(asset_id, data):
@@ -1028,6 +1039,30 @@ def _made():
 def _made_well(note):
     return isinstance(note, dict) and isinstance(note.get("source"), str) and isinstance(note.get("sha256"), str) \
         and isinstance(note.get("canvas"), dict) and not background_art.problem(note.get("settings"))
+
+
+def _note_to_send(note, cleaned):
+    """A made background's note as it goes with a copy of the library. The
+    original goes without its details, so it is named by that file's digest."""
+    path = note and _asset_path(note["source"])
+    if path and _digest(path) in (note["sha256"], cleaned.get(note["sha256"])):
+        return {**note, "sha256": hashlib.sha256(_to_send(path)).hexdigest()}
+    return note
+
+
+def _take_note(asset_id, note):
+    """Keep the note an uploaded picture came with, from a downloaded library.
+    The file is untrusted, and what is noted here already stays."""
+    size = _art_canvas(note["canvas"]) if _made_well(note) else None
+    if not size or not ASSET_ID.fullmatch(note["source"]):
+        return
+    note = {"source": note["source"], "sha256": note["sha256"], "canvas": dict(zip(("width", "height"), size)),
+            "settings": note["settings"]}
+    with LIBRARY:
+        path = _asset_path(asset_id)
+        noted = _made()
+        if path and _digest(path) not in noted:
+            _write_over(os.path.join(_folder(), MADE), json.dumps({**noted, _digest(path): note}).encode())
 
 
 def _add_made(assets):
@@ -1467,6 +1502,19 @@ def _proof_body(body):
     return body
 
 
+@template_bp.route("/proof-sheet/unprintable", methods=["POST"])
+def proof_sheet_unprintable():
+    """Which of a sheet's names the PDF can only show as boxes, so the page
+    can say so before the download."""
+    body = _json_body()
+    texts = body.get("texts") if isinstance(body, dict) else None
+    # Each device's name and the canvas it is shown on, its building, and the title.
+    if not isinstance(texts, list) or len(texts) > 3 * PROOF_MAX + 1 \
+            or not all(isinstance(text, str) and len(text) <= 500 for text in texts):
+        return jsonify({"error": "Send JSON with texts, the names on the sheet."}), 400
+    return jsonify({"texts": proof_sheet.unprintable(texts)})
+
+
 @template_bp.route("/proof-sheet.pdf", methods=["POST"])
 def proof_sheet_pdf():
     """The proof sheet on screen as a PDF. The page sends its words and the
@@ -1481,6 +1529,10 @@ def proof_sheet_pdf():
         for group in sheet["groups"]:
             for device in group["devices"]:
                 device["image"] = _proof_picture(device["thumb"])
+        boxes = len(proof_sheet.unprintable(proof_sheet.names(sheet)))
+        if boxes:  # whoever gets the file sees only the file
+            sheet["notes"].append(f"This PDF can't print every character in {boxes} of its names: it shows boxes there. "
+                                  "Print the sheet from EWOK to get them all.")
         pdf, pages = proof_sheet.make(sheet)
     except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
         return jsonify({"error": "A device's picture could not be read. Check the devices again."}), 400

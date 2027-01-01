@@ -247,6 +247,11 @@
   content: "\2715  Not rendered: ";
 }
 
+/* Worth knowing, and not a warning: app icons may cover a layer. */
+.tpl-warnings li.is-note::before {
+  content: "\24D8  Note: ";
+}
+
 /* "Layer 2 (...)" in a warning: selects that layer's box. */
 .tpl-warn-layer {
   padding: 0;
@@ -2041,6 +2046,12 @@ button.tpl-fleet-fact-link {
 .tpl-proof-bar .tpl-status {
   flex-basis: 100%;
   margin: 0;
+}
+
+/* The bar follows dark mode; the paper below it does not. */
+#proofCant,
+#proofCant .tpl-proof-sign {
+  color: var(--color-text);
 }
 
 .tpl-proof-paper {
