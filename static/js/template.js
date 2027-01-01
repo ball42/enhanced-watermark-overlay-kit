@@ -674,6 +674,7 @@
 
   // A new preview without marking the template edited (hiding a layer).
   function queuePreview() {
+    if (trial && !trying()) endTrial(); // another sample device or value was picked
     drawMissing(); // an edit can add or drop a use of a missing asset
     $('.tpl-preview').classList.add('is-stale');
     stripOutcome('busy');
@@ -754,6 +755,7 @@
     previewController = new AbortController();
     setStatus('Rendering…');
     renderSetFrames();
+    checkTrial();
     const sent = { template: previewable(), values: previewValues() };
     try {
       const resp = await fetch('/api/template/preview', {
@@ -884,6 +886,7 @@
   function previewSubject() {
     const preset = pickedSample($('#samplePreset').value);
     let text = preset ? `${preset.name} (${preset.values.device_name || 'no device name'})` : 'custom values';
+    if (trying()) text = `the name "${trial.name}" on ${preset ? preset.name : 'custom values'}`;
     if (state.template.roles && state.previewRole !== null) {
       text += state.previewRole === '' ? ', no role set'
         : `, as ${$('#previewRole').selectedOptions[0].textContent}`;
@@ -3284,8 +3287,9 @@
   const roleKey = (text) => String(text || '').replace(/\s+/g, '').toLowerCase();
 
   function previewValues() {
-    if (!state.template.roles || state.previewRole === null) return state.values;
-    return { ...state.values, role: state.previewRole };
+    const values = trying() ? { ...state.values, device_name: trial.name } : state.values;
+    if (!state.template.roles || state.previewRole === null) return values;
+    return { ...values, role: state.previewRole };
   }
 
   function parseValues(text) {
@@ -4483,7 +4487,13 @@
     const nameLayers = fleetNameLayers();
     const named = results.filter((r) => typeof r.values.device_name === 'string' && r.values.device_name);
     section.hidden = !named.length || !nameLayers.size;
-    if (section.hidden) return;
+    if (section.hidden) {
+      if (trial) {
+        endTrial();
+        queuePreview();
+      }
+      return;
+    }
     const { marks, upTo, shortestShrunk, longest } = fleetHeadroom(named, nameLayers);
     const longer = upTo === null ? 0 : marks.filter((m) => m.len > upTo).length;
 
@@ -4506,7 +4516,9 @@
     // One mark per device on a characters axis, stacked where lengths match.
     const strip = $('#fleetStrip');
     strip.replaceChildren();
-    const max = Math.max(longest + 1, (upTo || 0) + 2, 10);
+    const own = Math.max(longest + 1, (upTo || 0) + 2, 10);
+    const max = Math.max(own, trial ? trial.len + 1 : 0);
+    stripScale = { own, max, upTo };
     const x = (n) => `${(100 * n) / max}%`;
     const plot = el('div', 'tpl-fleet-strip-plot');
     const stacks = new Map();
@@ -4576,6 +4588,155 @@
       axis.append(tick);
     }
     strip.append(plot, axis);
+    drawTrial();
+  }
+
+  // ── Try a name: one no device has yet ──
+  // The name stands in for the sample device's in the preview only
+  // (previewValues()): the sample's own values never change, and nothing keeps
+  // the name. Whether it fits comes from a render like the device check's, on
+  // every canvas of a set, never from counting: "W" is wider than "i".
+  let trial = null; // { name, len, base, verdict: { shape, lead, text, heard, signature } or null while checking }
+  let trialController = null;
+  let stripScale = null; // the strip as drawn: { own (the list's axis), max, upTo }
+
+  // Over once the sample values it was tried on are replaced.
+  const trying = () => trial !== null && trial.base === state.values;
+
+  function endTrial() {
+    trial = null;
+    if (trialController) trialController.abort();
+    $('#fleetTry').value = '';
+    $('#fleetTryAnnounce').textContent = '';
+    drawTrial();
+  }
+
+  function tryName() {
+    const name = $('#fleetTry').value.trim();
+    if (!name) {
+      if (!trial) return;
+      const typed = $('#fleetTry').value;
+      endTrial();
+      $('#fleetTry').value = typed; // a space before the first letter stays
+    } else {
+      if (trying() && trial.name === name) return;
+      trial = { name, len: [...name].length, base: state.values, verdict: null };
+      drawTrial();
+    }
+    queuePreview();
+  }
+
+  const TRY_KINDS = { cut_off: 'It is cut off', too_small: 'It is too small to read', shrank: 'It shrinks too far or is shortened' };
+
+  async function checkTrial() {
+    if (trialController) trialController.abort();
+    if (!trying()) return;
+    const mine = trial;
+    const controller = new AbortController();
+    trialController = controller;
+    const signature = fleetTemplate();
+    const subject = JSON.parse(signature);
+    const nameLayers = fleetNameLayers(subject.set ? subject.set.template : subject.template);
+    const answer = (shape, lead, text, heard) => {
+      if (trial !== mine || trialController !== controller) return;
+      mine.verdict = { shape, lead, text, heard, signature };
+      drawTrial();
+      const live = $('#fleetTryAnnounce');
+      if (live.textContent !== heard) live.textContent = heard;
+    };
+    if (!nameLayers.size) {
+      answer('unknown', '✕ Not checked', 'No text layer prints the device name now.', 'Not checked.');
+      return;
+    }
+    try {
+      const resp = await fetch('/api/template/preview-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...subject, devices: [previewValues()] }),
+        signal: controller.signal,
+      });
+      const body = await readJson(resp);
+      if (!resp.ok) {
+        answer('unknown', '✕ Not checked', (body.problems || [body.error]).join('; '), 'Not checked.');
+        return;
+      }
+      const issues = fleetIssues(fleetResult(body.results[0]))
+        .filter((x) => nameLayers.has(x.layer) && NAME_KINDS.has(x.kind));
+      if (!issues.length) {
+        // Text may shrink to half its size before wallrender warns, so say the size.
+        const small = body.canvases ? null : body.results[0].smallest_text;
+        answer('circle', '✓ fits', small && nameLayers.has(small.layer) ? `Prints at ${small.px} px.` : '', 'Fits.');
+        return;
+      }
+      const kind = Object.keys(TRY_KINDS).find((k) => issues.some((x) => x.kind === k));
+      const canvases = body.canvases && body.canvases.length > 1 ? body.canvases : null;
+      const on = canvases ? inWords(canvases.filter((c, k) => issues.some((x) => x.canvas === k))
+        .map((c) => shortLabel(c.label))) : '';
+      answer('triangle', '⚠ past the break point', `${TRY_KINDS[kind]}${on ? ` on ${on}` : ''}.`, 'Past the break point.');
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        answer('unknown', '✕ Not checked', 'Could not reach EWOK.', 'Not checked.');
+      }
+    }
+  }
+
+  // Hollow, so it is never taken for a device: a circle fits, a triangle is
+  // past the break point, a dashed circle is not known (yet).
+  function tryMark(shape) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('class', `tpl-fleet-try-mark${shape === 'unknown' ? ' is-unknown' : ''}`);
+    svg.dataset.shape = shape;
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', shape === 'triangle' ? 'M8 2 L14.5 14 L1.5 14 Z' : 'M8 2 a6 6 0 1 0 0.01 0 Z');
+    svg.append(path);
+    return svg;
+  }
+
+  // Where the answer and the strip's break point seem to disagree, say so. The
+  // break point is about the list and the template as last checked.
+  function tryVersusList({ len, verdict }) {
+    const upTo = verdict.signature === fleetSignature && stripScale ? stripScale.upTo : null;
+    if (upTo === null) return '';
+    if (verdict.shape === 'circle' && len > upTo) return " Longer than your list's break point, but it still fits.";
+    if (verdict.shape === 'triangle' && len <= upTo) return ' Names this long in your list fit; this one has wider letters or other values.';
+    return '';
+  }
+
+  function drawTrial() {
+    const strip = $('#fleetStrip');
+    const axis = strip.querySelector('.tpl-fleet-strip-axis');
+    if (axis && stripScale.max !== Math.max(stripScale.own, trial ? trial.len + 1 : 0)) {
+      // The axis grows for a name longer than any in the list, and shrinks back.
+      const picked = [...strip.querySelectorAll('.tpl-fleet-mark')].findIndex((b) => b.hasAttribute('aria-current'));
+      drawFleetNames(fleetResults); // comes back here with the new scale
+      if (picked >= 0) strip.querySelectorAll('.tpl-fleet-mark')[picked].setAttribute('aria-current', 'true');
+      return;
+    }
+    strip.querySelectorAll('.tpl-fleet-try-mark, .tpl-fleet-try-stem').forEach((n) => n.remove());
+    const say = $('#fleetTrySay');
+    $('#fleetTryClear').hidden = !trial;
+    if (!trial) {
+      say.replaceChildren();
+      return;
+    }
+    const { len, verdict } = trial;
+    if (axis) {
+      const left = `${(100 * len) / stripScale.max}%`;
+      const stem = el('span', 'tpl-fleet-try-stem');
+      const mark = tryMark(verdict ? verdict.shape : 'unknown');
+      stem.style.left = left;
+      mark.style.left = left;
+      strip.querySelector('.tpl-fleet-strip-plot').prepend(stem); // behind the devices
+      axis.append(mark);
+    }
+    const count = plural(len, 'character');
+    if (verdict) {
+      say.replaceChildren(el('strong', '', verdict.lead),
+        ` · ${count}. ${verdict.text}`.trimEnd() + tryVersusList(trial));
+    }
+    else say.replaceChildren(`${count}. Checking…`);
   }
 
   // ── By building: which site's devices are in trouble ──
@@ -4800,6 +4961,12 @@
     });
     $('#fleetRecheck').addEventListener('click', checkFleet);
     $('#fleetFitButton').addEventListener('click', fitLongestName);
+    $('#fleetTry').addEventListener('input', tryName);
+    $('#fleetTryClear').addEventListener('click', () => {
+      $('#fleetTry').value = '';
+      tryName();
+      $('#fleetTry').focus();
+    });
     $('#fleetStaleRecheck').addEventListener('click', checkFleet);
     $('#fleetStop').addEventListener('click', stopFleet);
     $('#fleetReport').addEventListener('click', fleetReport);
@@ -4923,7 +5090,7 @@
         });
         if (!resp.ok) throw new Error(String(resp.status));
         const on = inSet() ? `-${activeEntry().id}` : '';
-        saveBlob(await resp.blob(), `${slug(state.template.name)}${on}-${slug(state.values.device_name || 'sample')}.png`);
+        saveBlob(await resp.blob(), `${slug(state.template.name)}${on}-${slug(state.lastRendered.values.device_name || 'sample')}.png`);
       } catch (err) {
         sayStatus('Not downloaded: EWOK could not render the PNG. Try again after the next preview.');
       }

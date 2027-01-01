@@ -1668,6 +1668,51 @@ button.tpl-fleet-fact-link {
   border-left: 1px dashed var(--color-text-muted);
 }
 
+/* "Try a name": a hollow mark in its own lane under the baseline, so it never
+   covers a device, with a stem up through the plot to read against the break. */
+.tpl-fleet-strip-plot {
+  margin-bottom: 18px;
+}
+
+.tpl-fleet-try-stem {
+  position: absolute;
+  top: 0;
+  bottom: -2px;
+  border-left: 2px solid var(--color-text);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.tpl-fleet-try-mark {
+  position: absolute;
+  top: -18px;
+  width: 16px;
+  height: 16px;
+  transform: translateX(-50%);
+  fill: var(--color-surface);
+  stroke: var(--color-text);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.tpl-fleet-try-mark.is-unknown {
+  stroke-dasharray: 2.5 2;
+}
+
+.tpl-fleet-try {
+  margin: var(--space-md) 0 0;
+}
+
+/* Keeps its line while empty, so the page does not move at the first letter. */
+.tpl-fleet-try-say {
+  min-height: 1.5em;
+  margin: var(--space-xs) 0;
+  font-size: 0.95rem;
+  line-height: 1.5;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
 .tpl-fleet-report {
   margin: var(--space-md) 0 0;
 }
