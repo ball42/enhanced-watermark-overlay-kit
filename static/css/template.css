@@ -297,6 +297,130 @@
 }
 
 .control-group .tpl-inline,
+/* ── Background art: the crop frame and its sliders ── */
+
+.tpl-bg-actions {
+  margin: var(--space-sm) 0;
+}
+
+.control-group .tpl-bg-actions .tpl-file-btn {
+  display: inline-flex;
+  margin-bottom: 0;
+}
+
+#bgStatus:not(:empty) {
+  margin-top: var(--space-sm);
+}
+
+.tpl-art {
+  margin-top: var(--space-md);
+  padding-top: var(--space-md);
+  border-top: 1px solid var(--color-border);
+}
+
+.tpl-art-title {
+  margin-bottom: var(--space-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The role in the preview has a background of its own. */
+.tpl-art:not(.is-covered) .tpl-art-covered {
+  display: none;
+}
+
+/* As large as the photo is drawn, so the frame's percentages are the photo's. */
+.tpl-crop {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+}
+
+.tpl-crop img {
+  display: block;
+  max-width: 100%;
+  max-height: 340px;
+}
+
+/* The part that shows is clear and edged in white; the rest is dimmed. */
+.tpl-crop-frame {
+  position: absolute;
+  border: 2px solid var(--roster-white);
+  box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--roster-gray-950) 62%, transparent);
+  cursor: move;
+  touch-action: none;
+}
+
+/* Thirds, as a camera shows them. */
+.tpl-crop-frame::before,
+.tpl-crop-frame::after {
+  content: "";
+  position: absolute;
+  opacity: 0.45;
+}
+
+.tpl-crop-frame::before {
+  inset: 0 33.33%;
+  border-inline: 1px solid var(--roster-white);
+}
+
+.tpl-crop-frame::after {
+  inset: 33.33% 0;
+  border-block: 1px solid var(--roster-white);
+}
+
+/* Inside the frame: the picture's edge clips anything outside it. */
+#templateEditor .tpl-crop-frame:focus-visible {
+  outline: 3px solid var(--roster-ring);
+  outline-offset: -5px;
+}
+
+.tpl-sliders {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: var(--space-sm) var(--space-md);
+}
+
+.tpl-slider {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: start;
+  align-items: baseline;
+}
+
+.control-group .tpl-slider label {
+  margin-bottom: 0;
+}
+
+.tpl-slider output {
+  color: var(--color-text-muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.tpl-slider > :not(label, output) {
+  grid-column: 1 / -1;
+}
+
+.tpl-slider > .color-field {
+  margin: var(--space-xs) 0 var(--space-sm);
+}
+
+.control-group .tpl-slider input[type="range"] {
+  margin: 0;
+  padding: 0;
+  min-height: 32px;
+  border: 0;
+  background: none;
+}
+
+.control-group .tpl-slider input[type="range"]:disabled {
+  opacity: 0.45;
+}
+
 .tpl-fieldset .tpl-inline {
   display: inline-flex;
   font-weight: 500;

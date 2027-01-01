@@ -32,12 +32,13 @@ from wallrender import sets as wsets
 from wallrender.cli import SET_README, folder_assets, role_keys, stress_values
 from wallrender.devices import fit_warnings
 from wallrender.render import (LARGE_TEXT, MIN_FONT_PX, READABLE_MIN, _box_px, _fit_font, _lint_warnings,
-                               _over, _render, _rgba, _Session, to_srgb, worst_contrast)
+                               _open, _over, _render, _rgba, _Session, to_srgb, worst_contrast)
 from wallrender.roles import resolve
 from wallrender.variables import substitute
 from wallrender.schema import ASSET_ID, MAX_PIXELS, MAX_SIDE, newer_than
-from utils import color_vision, heic, photo_details, proof_sheet, shelf
+from utils import background_art, color_vision, heic, photo_details, proof_sheet, shelf
 from utils.pillow_target import pillow_check
+from views.api import safe_filepath, temp_folder
 
 logger = logging.getLogger(__name__)
 template_bp = Blueprint("template_api", __name__, url_prefix="/api/template")
@@ -248,7 +249,10 @@ def preview():
     problems = validate(template)
     if problems:
         return jsonify({"problems": problems}), 400
-    assets = folder_assets(_folder())
+    try:
+        template, assets = _with_art(template, body.get("adjust"))
+    except BadArt as err:
+        return err.answer()
     variants = [("sample", values)]
     if body.get("stress"):
         variants += [("long", stress_values(template)), ("empty", {})]
@@ -273,8 +277,11 @@ def preview():
     # For the JAWA preflight: whether the release JAWA runs renders this template.
     target = ".".join(config.WALLRENDER_TARGET.split(".")[:2])
     # And whether EWOK measures text with the Pillow JAWA renders with.
-    return jsonify({"renders": renders, "target": {"version": target, "renders": not newer,
-                                                   "pillow": pillow_check()}})
+    answer = {"renders": renders, "target": {"version": target, "renders": not newer, "pillow": pillow_check()}}
+    if body.get("adjust") is not None:
+        # A role's own background is drawn instead of the one being worked on.
+        answer["adjust"] = {"shown": resolve(template, values)[0]["background"].get("asset") == ART}
+    return jsonify(answer)
 
 
 @template_bp.route("/preview.png", methods=["POST"])
@@ -289,8 +296,10 @@ def preview_png():
     if problems:
         return jsonify({"problems": problems}), 400
     try:
-        image, _ = render_with_lint(body["template"], body["values"], folder_assets(_folder()),
-                                    cache=ASSET_CACHE)
+        template, assets = _with_art(body["template"], body.get("adjust"))
+        image, _ = render_with_lint(template, body["values"], assets, cache=ASSET_CACHE)
+    except BadArt as err:
+        return err.answer()
     except TemplateError as err:
         return jsonify({"problems": err.problems}), 422
     buffer = io.BytesIO()
@@ -336,7 +345,10 @@ def backdrop():
         return jsonify({"problems": problems}), 400
     if not 0 <= index < len(template["layers"]) or template["layers"][index]["type"] != "text":
         return jsonify({"error": "The index must be the number of a text layer."}), 400
-    assets = folder_assets(_folder())
+    try:
+        template, assets = _with_art(template, body.get("adjust"))
+    except BadArt as err:
+        return err.answer()
     try:
         image, _, fits, _, _ = _render(template, values, assets, fits=[], cache=ASSET_CACHE)
         fit = next((f for f in fits if f.index == index), None)
@@ -613,14 +625,20 @@ def _id_from_filename(filename):
     return re.sub(r"[^a-z0-9_-]+", "-", stem).strip("-")[:64].rstrip("-")
 
 
-def _next_generated_id():
-    """asset-1, asset-2, ...: the first not in the library or its trash, for
-    a file name with no usable letters (ロゴ.png). Skipping the trash keeps
-    Undo after a Delete from replacing a newer upload that took the id."""
+def _taken_ids():
+    """Every id in the library or its trash. Skipping the trash keeps Undo
+    after a Delete from replacing a newer file that took the id."""
     taken = {asset_id for asset_id, _path in _library_files()}
     for folder in (os.path.join(_folder(), TRASH), os.path.join(_folder(), TRASH, REPLACED)):
         if os.path.isdir(folder):
             taken.update(match["id"] for match in map(TRASHED_NAME.fullmatch, os.listdir(folder)) if match)
+    return taken
+
+
+def _next_generated_id():
+    """asset-1, asset-2, ...: the first free one, for a file name with no
+    usable letters (ロゴ.png)."""
+    taken = _taken_ids()
     n = 1
     while f"asset-{n}" in taken:
         n += 1
@@ -791,6 +809,7 @@ def list_assets():
                 assets.append(_image_info(asset_id, os.path.join(_folder(), name)))
             except (OSError, Image.DecompressionBombError):
                 continue  # not a readable image: leave it out of the library
+    _add_made(assets)
     return jsonify({"assets": assets})
 
 
@@ -907,6 +926,218 @@ def _store_asset(asset_id, data):
             if os.path.exists(partial):
                 os.remove(partial)
     return info, None
+
+
+# --- Background art: a library picture made ready to print over ------------
+
+# The designer sends the picture it is working on and its settings (`adjust`)
+# with a render, which draws the result as the template's background. Save
+# keeps it as an ordinary asset, so the template, wallrender and JAWA know
+# nothing of this. What it was made from and how is noted here, under the
+# digest of the made file, so an older copy put back from the trash has its
+# own settings and a picture uploaded in its place has none.
+MADE = ".made.json"
+ART = "ewok-art-in-progress"  # the id the picture being worked on has during a render
+VIEW_SIDE = 800  # the picture the crop frame is drawn on: 2x for a sharp screen
+# The opened picture, and its crop at the canvas size, so moving Darken or
+# Tint costs neither again.
+ART_CACHE = AssetCache(160 * 1024 * 1024)
+_DIGESTS = {}  # path: ((mtime, size), sha256)
+
+
+class BadArt(Exception):
+    """A background that can't be drawn, and the answer that says why."""
+
+    def __init__(self, sentence, status=400):
+        super().__init__(sentence)
+        self.status = status
+
+    def answer(self):
+        return jsonify({"error": str(self), "problems": [str(self)]}), self.status
+
+
+def _art_source(asset_id):
+    """(key, the picture as opaque RGB), opened once per file."""
+    path = _asset_path(asset_id) if isinstance(asset_id, str) else None
+    if not path:
+        raise BadArt(GONE, 404)
+    try:
+        stat = os.stat(path)
+        key = (path, stat.st_mtime_ns, stat.st_size)
+        picture = ART_CACHE.get(key)
+        if picture is None:
+            picture = background_art.opaque(_open(asset_id, _read(path))[0])
+            ART_CACHE.put(key, picture, picture.width * picture.height * 3)
+    except TemplateError as err:
+        raise BadArt(f"{err.problems[0].capitalize()}.") from err
+    except FileNotFoundError as err:  # deleted meanwhile
+        raise BadArt(GONE, 404) from err
+    return key, picture
+
+
+def _draw_art(asset_id, size, settings):
+    problem = background_art.problem(settings)
+    if problem:
+        raise BadArt(problem)
+    key, source = _art_source(asset_id)
+    key = (*key, size, *(settings[name] for name in ("x", "y", "zoom", "blur")))
+    soft = ART_CACHE.get(key)
+    if soft is None:
+        soft = background_art.soften(source, size, settings)
+        ART_CACHE.put(key, soft, size[0] * size[1] * 3)
+    return background_art.shade(soft, settings)
+
+
+def _with_art(template, adjust):
+    """(template, asset resolver) for a render: the library's, or with the
+    background being worked on in place of the template's own."""
+    library = folder_assets(_folder())
+    if adjust is None:
+        return template, library
+    if not isinstance(adjust, dict):
+        raise BadArt("The background being worked on must be a source and its settings.")
+    canvas = template.get("canvas")
+    if not canvas:
+        raise BadArt("Pick a canvas size first: the picture is cropped to it.")
+    art = _draw_art(adjust.get("source"), (canvas["width"], canvas["height"]), adjust.get("settings"))
+    return {**template, "background": {"asset": ART}}, lambda asset_id: art if asset_id == ART else library(asset_id)
+
+
+def _digest(path):
+    """A library file's sha256, read again only when the file changes."""
+    stat = os.stat(path)
+    key = (stat.st_mtime_ns, stat.st_size)
+    known = _DIGESTS.get(path)
+    if not known or known[0] != key:
+        known = _DIGESTS[path] = (key, hashlib.sha256(_read(path)).hexdigest())
+    return known[1]
+
+
+def _made():
+    """{sha256 of a made file: what it was made from, and how}."""
+    try:
+        noted = json.loads(_read(os.path.join(_folder(), MADE)))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return {digest: note for digest, note in noted.items() if _made_well(note)} if isinstance(noted, dict) else {}
+
+
+def _made_well(note):
+    return isinstance(note, dict) and isinstance(note.get("source"), str) and isinstance(note.get("sha256"), str) \
+        and isinstance(note.get("canvas"), dict) and not background_art.problem(note.get("settings"))
+
+
+def _add_made(assets):
+    """Say of each asset EWOK made what from, and whether that is still there."""
+    noted = _made()
+    if not noted:
+        return
+    cleaned = cleaned_digests()
+    for asset in assets:
+        try:
+            note = noted.get(_digest(_asset_path(asset["id"])))
+            if not note:
+                continue
+            path = _asset_path(note["source"])
+            # An original whose GPS position was taken out since is the same picture.
+            same = path and _digest(path) in (note["sha256"], cleaned.get(note["sha256"]))
+        except (OSError, TypeError):
+            continue  # gone meanwhile
+        asset["made"] = {"source": note["source"], "original": "there" if same else "changed" if path else "gone",
+                         "canvas": note["canvas"], "settings": note["settings"]}
+
+
+def _art_id(name):
+    """lobby-bg, lobby-bg-2, ...: the first not in the library or its trash."""
+    stem = re.sub(r"-bg(-\d+)?$", "", name)[:56].rstrip("-") or "photo"
+    taken, n = _taken_ids(), 1
+    while (asset_id := f"{stem}-bg" if n == 1 else f"{stem}-bg-{n}") in taken:
+        n += 1
+    return asset_id
+
+
+def _art_canvas(canvas):
+    """(width, height) of a canvas wallrender accepts, or None."""
+    sides = [canvas.get(k) for k in ("width", "height")] if isinstance(canvas, dict) else [None]
+    if not all(type(side) is int and 1 <= side <= MAX_SIDE for side in sides) or math.prod(sides) > MAX_PIXELS:
+        return None
+    return tuple(sides)
+
+
+@template_bp.route("/backgrounds", methods=["POST"])
+def save_background():
+    """Keep the background being worked on, as a new asset or (`over`) in
+    place of one made here before, whose old copy waits in the trash."""
+    body = _json_body()
+    if not isinstance(body, dict):
+        return jsonify({"error": "Send JSON with a source, a canvas and settings."}), 400
+    size = _art_canvas(body.get("canvas"))
+    if not size:
+        return jsonify({"error": f"The canvas must be at most {MAX_SIDE}px per side."}), 400
+    source, settings, over = body.get("source"), body.get("settings"), body.get("over")
+    try:
+        data = background_art.encode(_draw_art(source, size, settings))
+        original = _digest(_asset_path(source))
+    except BadArt as err:
+        return err.answer()
+    except (OSError, TypeError):
+        return jsonify({"error": GONE}), 404
+    there = _asset_path(over) if isinstance(over, str) else None
+    if there and _digest(there) not in _made():
+        there = None  # a photo, or uploaded in its place since: never written over
+    asset_id = over if there else _art_id(source)
+    was = _digest(there) if there else None
+    stored, error = _store_asset(asset_id, data)
+    if error:
+        return jsonify({"error": error}), 400
+    with LIBRARY:
+        digest = _digest(_asset_path(asset_id))
+        note = {"source": source, "sha256": original, "canvas": dict(zip(("width", "height"), size)),
+                "settings": settings}
+        _write_over(os.path.join(_folder(), MADE), json.dumps({**_made(), digest: note}).encode())
+    return jsonify({**stored, "replaced": was not in (None, digest)}), 201
+
+
+@template_bp.route("/backgrounds/photo", methods=["POST"])
+def photo_as_background():
+    """The photo editor's finished picture, kept in the library under a name
+    of its own: a JPEG, or a PNG when parts of it are see-through."""
+    body = _json_body()
+    body = body if isinstance(body, dict) else {}
+    filename, name = body.get("filename"), body.get("name")
+    path = safe_filepath(filename, temp_folder()) if isinstance(filename, str) else None
+    if not path or not os.path.isfile(path):
+        return jsonify({"error": "That picture is no longer here. Make it again."}), 404
+    try:
+        with Image.open(path, formats=tuple(FORMATS)) as image:
+            picture = to_srgb(image)
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
+        return jsonify({"error": "That file is not a readable PNG or JPEG image."}), 400
+    if picture.getchannel("A").getextrema()[0] == 255:
+        data = background_art.encode(picture.convert("RGB"))
+    else:
+        buffer = io.BytesIO()
+        picture.save(buffer, "PNG")
+        data = buffer.getvalue()
+    stored, error = _store_asset(_art_id(_id_from_filename(name) if isinstance(name, str) else ""), data)
+    if error:
+        return jsonify({"error": error}), 400
+    return jsonify(stored), 201
+
+
+@template_bp.route("/assets/<asset_id>/view", methods=["GET"])
+def serve_view(asset_id):
+    """The picture the crop frame is drawn on: upright, at most VIEW_SIDE long."""
+    try:
+        _key, picture = _art_source(asset_id)
+    except BadArt as err:
+        return err.answer()
+    small = picture.copy()
+    small.thumbnail((VIEW_SIDE, VIEW_SIDE), Image.LANCZOS, reducing_gap=2.0)
+    buffer = io.BytesIO()
+    small.save(buffer, "JPEG", quality=THUMB_JPEG_QUALITY)
+    buffer.seek(0)
+    return send_file(buffer, mimetype="image/jpeg")
 
 
 # --- Where a photo was taken: in a library from before EWOK-195 -----------

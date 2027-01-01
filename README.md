@@ -19,6 +19,7 @@ Both modes preview through `wallrender/`, or Pillow for the photo editor. `wallr
 ## Template designer (`/template`)
 
 - **Canvas and background** — iPhone and iPad presets or a custom size, and a color or an image background.
+- **Background art** — pick or upload a photo under Canvas › Background › Image, then **Crop and adjust**: drag a frame in the canvas's shape over the photo (or use the arrow keys, + and −), and move Darken, Blur and Tint. The preview and its contrast warnings follow as you drag. **Save background** keeps the result in the asset library at the canvas size, with its settings, so Crop and adjust starts again from the original photo later; the photo itself is never changed.
 - **Layers** — text, QR code, image and panel (a translucent backdrop) layers. Text and QR data use device variables: `{{device_name}}`, `{{serial_number}}`, `{{asset_tag}}`, `{{jss_id}}`, `{{location.building}}`, `{{role.*}}`, and `{{user.*}}` when the template opts in to personal fields.
 - **Live preview** — renders through `wallrender` against sample devices after each change, with warnings for missing values, missing glyphs, overflow and low contrast. **Save as a sample device** names the values you typed and adds them to Preview with, kept in this browser only and never in a download; saved devices can be renamed and removed. A low-contrast warning on a text layer carries its fix: **Use white text** (or dark, whichever passes) or **Add a backdrop**, a panel just behind the text at the lowest opacity that reaches WCAG's ratio. Either says the ratio before and after ("✓ Contrast 1.5:1 → 5.0:1") with Undo. Contrast is judged against the worst part of what is behind the text, so text over a busy photo is held to its brightest or darkest part, not the average. A role render under **Long, empty and roles** carries the same fixes, worked out against that role's background.
 - **Stress view** — extra renders with every value long, then empty, then once per role.
@@ -46,6 +47,7 @@ Both modes preview through `wallrender/`, or Pillow for the photo editor. `wallr
 - **Wallpaper mode** — resize by fit, crop or stretch to the template designer's canvases (listed first, so background art is not upscaled or cropped there), the iPhones and iPads wallrender checks, or Mac and display sizes.
 - **Backgrounds** — solid color, gradient or pattern (dots, stripes, checker, starburst, sunburst).
 - **Live preview** — the preview renders again a moment after each change. **Update preview** renders at once.
+- **Use as template background** — keeps the finished picture in the template designer's library and opens the designer with it as the background of your design, with Undo.
 
 Uploads expire one hour after their last use.
 
@@ -149,6 +151,9 @@ Template designer:
 | `GET` | `/api/template/assets/<asset_id>/thumb` | A thumbnail of one asset, at most 96 px on its longest side, for the library list (made once, kept in the library's `.thumbs/`) |
 | `DELETE` | `/api/template/assets/<asset_id>` | Delete one asset (it waits 30 days in the library's `.trash/`) |
 | `POST` | `/api/template/assets/<asset_id>/restore` | Undo a delete: bring the asset back from the trash |
+| `GET` | `/api/template/assets/<asset_id>/view` | The asset upright and at most 800 px, for the crop frame |
+| `POST` | `/api/template/backgrounds` | Crop, darken, blur and tint a library picture for a canvas and keep the result as an asset; `over` replaces one made here before |
+| `POST` | `/api/template/backgrounds/photo` | Keep the photo editor's finished picture as an asset |
 | `GET` | `/api/template/positions` | Count the pictures (in the library, and deleted) that still say where they were taken |
 | `POST` | `/api/template/positions` | Take the position and other details out of those pictures; the old bytes are not kept |
 | `GET` | `/api/template/trash` | List every deleted or replaced copy, with the day it goes for good |
