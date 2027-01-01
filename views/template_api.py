@@ -1508,8 +1508,9 @@ def set_preview():
     """Render each canvas of a set with the sample values, for the frames
     beside the stage. `skip` names canvases the page renders itself (the one
     being edited). `adjust` is the first canvas's background being worked on,
-    as in /preview: each canvas with no background of its own shows it. Each answer says which layers sit somewhere of their own
-    on that canvas, and the box every layer gets there."""
+    as in /preview: each canvas with no background of its own shows it. Each
+    answer says which layers sit somewhere of their own on that canvas, and
+    the box every layer gets there."""
     loaded, error = _set_body()
     if error:
         return error
