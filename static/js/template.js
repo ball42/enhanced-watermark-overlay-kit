@@ -4552,7 +4552,8 @@
       b.addEventListener('click', () => {
         previewFleetDevice(m.r);
         $$('.tpl-fleet-mark[aria-current]').forEach((o) => o.removeAttribute('aria-current'));
-        b.setAttribute('aria-current', 'true');
+        // Not b itself: ending a try can have drawn the marks anew.
+        strip.querySelectorAll('.tpl-fleet-mark')[i].setAttribute('aria-current', 'true');
       });
       plot.append(b);
       return b;
@@ -4709,9 +4710,17 @@
     const axis = strip.querySelector('.tpl-fleet-strip-axis');
     if (axis && stripScale.max !== Math.max(stripScale.own, trial ? trial.len + 1 : 0)) {
       // The axis grows for a name longer than any in the list, and shrinks back.
-      const picked = [...strip.querySelectorAll('.tpl-fleet-mark')].findIndex((b) => b.hasAttribute('aria-current'));
+      const before = [...strip.querySelectorAll('.tpl-fleet-mark')];
+      const picked = before.findIndex((b) => b.hasAttribute('aria-current'));
+      const focused = before.indexOf(document.activeElement);
       drawFleetNames(fleetResults); // comes back here with the new scale
-      if (picked >= 0) strip.querySelectorAll('.tpl-fleet-mark')[picked].setAttribute('aria-current', 'true');
+      const marks = strip.querySelectorAll('.tpl-fleet-mark');
+      if (picked >= 0) marks[picked]?.setAttribute('aria-current', 'true');
+      if (marks[focused]) {
+        marks[0].tabIndex = -1;
+        marks[focused].tabIndex = 0;
+        marks[focused].focus();
+      }
       return;
     }
     strip.querySelectorAll('.tpl-fleet-try-mark, .tpl-fleet-try-stem').forEach((n) => n.remove());

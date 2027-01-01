@@ -111,6 +111,21 @@ def test_picking_a_device_ends_the_try(checked):
     assert page.locator(MARK).count() == 0
 
 
+def test_a_mark_picked_on_a_grown_axis_stays_current_and_keeps_focus(checked):
+    """Ending the try shrinks the axis, which draws the marks anew."""
+    page = checked
+    page.fill("#fleetTry", LONG)
+    says(page, "⚠ past the break point")
+    page.locator(".tpl-fleet-mark[tabindex='0']").focus()
+    page.keyboard.press("ArrowRight")
+    page.keyboard.press("Enter")
+    assert page.input_value("#fleetTry") == ""
+    assert "Front Desk iPhone" in page.get_attribute(".tpl-fleet-mark[aria-current]", "title")
+    assert "Front Desk iPhone" in page.evaluate("document.activeElement.title")
+    page.keyboard.press("ArrowLeft")
+    assert "Lab iPad" in page.evaluate("document.activeElement.title")
+
+
 def test_an_edit_to_the_template_checks_the_name_again(checked):
     page = checked
     page.fill("#fleetTry", "W" * 30)
