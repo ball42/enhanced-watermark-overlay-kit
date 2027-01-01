@@ -252,6 +252,11 @@ def a_name_tried(page, tmp_path):
     page.wait_for_function("document.querySelector('#fleetTrySay').textContent.includes('past the break point')")
 
 
+def a_name_tried_with_no_list(page, tmp_path):
+    page.fill("#fleetTry", "MSHS-LIBRARY-CART-12-IPAD-" * 3)
+    page.wait_for_function("document.querySelector('#fleetTrySay').textContent.includes('past the break point')")
+
+
 def shelf_design(name, color="#0B2545"):
     return {"template": {"schema_version": 1, "name": name, "canvas": {"width": 1290, "height": 2796},
                          "background": {"color": color}, "layers": []},
@@ -316,7 +321,8 @@ def shelf_not_saved(page, tmp_path):
 STATES = [as_first_opened, shelf_empty, shelf_cards, shelf_removed, shelf_versions, shelf_not_saved, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
           a_layer("panel"), zoomed_in, on_device, color_blind_view, more_menu, preflight, downloads, downloads_cleared, shelf_of_this_browser,
           deleted_assets, photos_with_a_place, devices_tab, stress_tab,
-          warnings_and_saved_sample, a_bad_and_a_clear_colour, a_box_held_inside, roles, a_set, a_device_list, a_name_tried]
+          warnings_and_saved_sample, a_bad_and_a_clear_colour, a_box_held_inside, roles, a_set, a_device_list, a_name_tried,
+          a_name_tried_with_no_list]
 
 
 @pytest.mark.parametrize("text", [100, 200], ids=["text100", "text200"])

@@ -4368,6 +4368,16 @@
       .filter((i) => i >= 0));
   }
 
+  // The smallest a device's name prints at below its set size, as
+  // { px, set_px, canvas }, or null when it prints at that size everywhere.
+  function smallestName(r, nameLayers) {
+    const smaller = (r.smaller_text || []).filter((t) => nameLayers.has(t.layer));
+    return smaller.length ? smaller.reduce((a, b) => (b.px < a.px ? b : a)) : null;
+  }
+  // "on iPad" in a set; nothing for one template.
+  const canvasOf = (t, canvases) => (canvases && canvases.length > 1 && t.canvas !== undefined
+    ? `on ${shortLabel(canvases[t.canvas].label)}` : '');
+
   // The break point from the results alone: the longest name that fits,
   // below the shortest name that shrinks. Returns null without both.
   function fleetHeadroom(named, nameLayers) {
@@ -4487,11 +4497,11 @@
     const nameLayers = fleetNameLayers();
     const named = results.filter((r) => typeof r.values.device_name === 'string' && r.values.device_name);
     section.hidden = !named.length || !nameLayers.size;
+    placeTry(section.hidden ? $('#fleetTryAlone') : section);
     if (section.hidden) {
-      if (trial) {
-        endTrial();
-        queuePreview();
-      }
+      $('#fleetStrip').replaceChildren(); // no strip: a try is answered in words alone
+      stripScale = null;
+      drawTrial();
       return;
     }
     const { marks, upTo, shortestShrunk, longest } = fleetHeadroom(named, nameLayers);
@@ -4507,6 +4517,14 @@
     } else {
       say.append('Names fit up to ', el('strong', '', plural(upTo, 'character')), '. ',
         `⚠ ${plural(longer, 'device')} ${longer === 1 ? 'is' : 'are'} longer.`);
+    }
+    // Not a warning, which comes only below half the set size, but worth knowing.
+    const smaller = marks.map((m) => smallestName(m.r, nameLayers)).filter(Boolean);
+    if (smaller.length) {
+      const least = smaller.reduce((a, b) => (b.px < a.px ? b : a));
+      const on = canvasOf(least, fleetCanvases);
+      say.append(` ↓ ${plural(smaller.length, 'name')} ${smaller.length === 1 ? 'prints' : 'print'} smaller than the set size: `
+        + `${least.px} px at the smallest, not ${least.set_px} px${on && `, ${on}`}.`);
     }
     // The fix goes with the answer: shown while names shrink, or while the
     // note of a fit just made (with its Undo) is still there.
@@ -4546,7 +4564,9 @@
       b.style.left = x(m.len);
       b.style.bottom = `${4 + k * step}px`;
       b.tabIndex = i === 0 ? 0 : -1;
-      const said = m.shrank ? '⚠ shrinks or is cut off' : '✓ fits';
+      const small = smallestName(m.r, nameLayers);
+      const said = (m.shrank ? '⚠ shrinks too far or is cut off' : '✓ fits')
+        + (small ? `, prints at ${small.px} px, not ${small.set_px} px` : '');
       b.title = `${m.r.values.device_name}: ${plural(m.len, 'character')}, ${said}`;
       b.setAttribute('aria-label', `${b.title}. Preview it.`);
       b.addEventListener('click', () => {
@@ -4600,6 +4620,21 @@
   let trial = null; // { name, len, base, verdict: { shape, lead, text, heard, signature } or null while checking }
   let trialController = null;
   let stripScale = null; // the strip as drawn: { own (the list's axis), max, upTo }
+
+  // The field sits under the strip while there is one, and by itself without.
+  // Moving it drops the focus, so a name being typed gets its caret back.
+  function placeTry(home) {
+    const group = $('#fleetTryGroup');
+    if (group.parentElement === home) return;
+    const input = $('#fleetTry');
+    const typing = document.activeElement === input;
+    const { selectionStart, selectionEnd } = input;
+    home.append(group);
+    if (typing) {
+      input.focus();
+      input.setSelectionRange(selectionStart, selectionEnd);
+    }
+  }
 
   // Over once the sample values it was tried on are replaced.
   const trying = () => trial !== null && trial.base === state.values;
@@ -4665,8 +4700,14 @@
         .filter((x) => nameLayers.has(x.layer) && NAME_KINDS.has(x.kind));
       if (!issues.length) {
         // Text may shrink to half its size before wallrender warns, so say the size.
+        const less = smallestName(body.results[0], nameLayers);
         const small = body.canvases ? null : body.results[0].smallest_text;
-        answer('circle', '✓ fits', small && nameLayers.has(small.layer) ? `Prints at ${small.px} px.` : '', 'Fits.');
+        let size = small && nameLayers.has(small.layer) ? `Prints at ${small.px} px.` : '';
+        if (less) {
+          const on = canvasOf(less, body.canvases);
+          size = `Prints at ${less.px} px${on && ` ${on}`}, smaller than the ${less.set_px} px set.`;
+        }
+        answer('circle', '✓ fits', size, 'Fits.');
         return;
       }
       const kind = Object.keys(TRY_KINDS).find((k) => issues.some((x) => x.kind === k));

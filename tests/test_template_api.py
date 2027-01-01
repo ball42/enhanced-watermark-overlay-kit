@@ -502,6 +502,9 @@ def test_preview_batch_names_each_warnings_kind_and_the_smallest_text(client):
     assert second["smallest_text"]["layer"] == 0
     assert second["smallest_text"]["px"] < 24  # shrank from 0.04 of 600 px
     assert body["readable_px"] == 8  # wallrender's READABLE_MIN of 600 px, rounded up
+    # Text printed below its set size, whether or not that warns.
+    assert first["smaller_text"] == []
+    assert second["smaller_text"] == [{"layer": 0, "px": second["smallest_text"]["px"], "set_px": 24}]
 
 
 @pytest.mark.parametrize("warning, kind", [
