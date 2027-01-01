@@ -490,10 +490,13 @@ SIZE_STEP = 1000  # the size field's step is 0.001 of canvas height
 FIT_CHECKS = 5  # the devices a fitted size is rendered for, tightest first
 
 
-def _layer_warns(template, values, assets, index):
-    """Whether lint says this text layer shrank, was shortened or is cut off."""
+def _layer_shrinks(template, values, assets, index):
+    """Whether this text layer prints below its set size, or lint says it was
+    shortened or is cut off."""
     image, missing, fits, hidden, qrs = _render(template, values, assets, fits=[], hidden=[], qrs=[],
                                                 cache=ASSET_CACHE)
+    if any(f.index == index and f.used < f.requested for f in fits):
+        return True  # lint warns only below half the set size
     warnings = _lint_warnings(template, values, assets, image, missing, fits, hidden, qrs)
     return any(re.match(rf"layer {index}:", w) and warning_kind(w) in NAME_KINDS for w in warnings)
 
@@ -541,7 +544,7 @@ def _fit_layer(template, index, devices, assets):
         trial["layers"][index]["size"] = size
         if "min_size" in layer:
             trial["layers"][index]["min_size"] = min(layer["min_size"], size)
-        if not any(_layer_warns(trial, v, assets, index) for v in tightest):
+        if not any(_layer_shrinks(trial, v, assets, index) for v in tightest):
             out = {**result, "size": size, "changed": True, "fits": True}
             if "min_size" in layer and layer["min_size"] > size:
                 out["min_size"] = size
@@ -553,8 +556,8 @@ def _fit_layer(template, index, devices, assets):
 @template_bp.route("/fit-names", methods=["POST"])
 def fit_names():
     """For the device check's "Fit the longest name": the size each named
-    text layer needs so the devices sent (the ones whose names shrank) print
-    without shrinking. Changes nothing; the page applies the sizes."""
+    text layer needs so the devices sent (the ones whose names shrank or print
+    smaller than set) print at it. Changes nothing; the page applies the sizes."""
     body = _json_body()
     devices = body.get("devices") if isinstance(body, dict) else None
     layers = body.get("layers") if isinstance(body, dict) else None
@@ -1504,7 +1507,8 @@ def _set_body():
 def set_preview():
     """Render each canvas of a set with the sample values, for the frames
     beside the stage. `skip` names canvases the page renders itself (the one
-    being edited). Each answer says which layers sit somewhere of their own
+    being edited). `adjust` is the first canvas's background being worked on,
+    as in /preview: each canvas with no background of its own shows it. Each answer says which layers sit somewhere of their own
     on that canvas, and the box every layer gets there."""
     loaded, error = _set_body()
     if error:
@@ -1514,7 +1518,15 @@ def set_preview():
     values, skip = body.get("values"), body.get("skip") or []
     if not isinstance(values, dict) or not isinstance(skip, list):
         return jsonify({"error": "Send JSON with a set, a values object and a skip list."}), 400
-    assets = folder_assets(_folder())
+    try:
+        first, assets = _with_art(canvases[0]["template"], body.get("adjust"))
+    except BadArt as err:
+        return err.answer()
+    canvases[0]["template"] = first
+    if body.get("adjust") is not None:
+        for entry, canvas in zip(tset["canvases"][1:], canvases[1:]):
+            if "background" not in entry:
+                canvas["template"]["background"] = first["background"]
     out = []
     for canvas in canvases:
         template = canvas["template"]
