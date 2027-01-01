@@ -22,6 +22,7 @@
   /* Endor, EWOK's one app accent on top of roster: the forest navbar and its
      treeline. */
   --color-navbar: #2f4a33;
+  --treeline: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='18' viewBox='0 0 120 18'%3E%3Cpath fill='black' d='M0 0h120v4l-6 8-4-6-5 11-5-9-4 5-6-12-5 9-4-4-6 10-5-8-4 6-5-11-5 8-4-3-6 9-5-6-4 4-5-10-5 7-4-3-6 10-5-7-4 2-6-10z'/%3E%3C/svg%3E");
 
   /* Status: roster's ramps; every status also carries a word or an icon. */
   --color-success: var(--rb-status-ok-ink);
@@ -139,8 +140,8 @@ body {
   height: 18px;
   /* The SVG is a mask, so the trees take the navbar colour token. */
   background: var(--color-navbar);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='18' viewBox='0 0 120 18'%3E%3Cpath fill='black' d='M0 0h120v4l-6 8-4-6-5 11-5-9-4 5-6-12-5 9-4-4-6 10-5-8-4 6-5-11-5 8-4-3-6 9-5-6-4 4-5-10-5 7-4-3-6 10-5-7-4 2-6-10z'/%3E%3C/svg%3E") repeat-x;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='18' viewBox='0 0 120 18'%3E%3Cpath fill='black' d='M0 0h120v4l-6 8-4-6-5 11-5-9-4 5-6-12-5 9-4-4-6 10-5-8-4 6-5-11-5 8-4-3-6 9-5-6-4 4-5-10-5 7-4-3-6 10-5-7-4 2-6-10z'/%3E%3C/svg%3E") repeat-x;
+  -webkit-mask: var(--treeline) repeat-x;
+  mask: var(--treeline) repeat-x;
   pointer-events: none;
 }
 

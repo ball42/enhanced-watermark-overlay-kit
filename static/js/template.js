@@ -4323,6 +4323,15 @@
   let fleetRun = null; // the check in progress: { controller, stopped }
   let fleetListId = 0;
   let fleetLast = null; // { listId, counts } of the last complete check
+  // "Need attention" at each complete check of one list this session, for the
+  // sparkline: the newest TREND_MAX, each { n (which check), attention }.
+  const TREND_MAX = 20;
+  let fleetTrend = { listId: null, checks: [] };
+  let trendAt = null; // the point pointed at or moved to; null is the latest
+  let fleetResultsListId = null; // the list the results on screen are from
+  let fleetLeftOut = 0; // rows past FLEET_MAX, never checked
+  let readySeen = false; // the banner has made its entrance for this run of good checks
+  let readyAsked = false; // a download was started from the banner
   let fleetChecked = null; // the template as last checked, for layer names
   let fleetShown = null; // the list the results are from: { asked, note, at, name }
 
@@ -4389,6 +4398,7 @@
     const onCanvases = canvases ? ` on ${canvases.length} canvases` : '';
     fleetStatus(`${fleetNote}Checking ${plural(devices.length, 'device')}${onCanvases}…`);
     showFleetProgress(0, devices.length);
+    drawPreflight(); // a check is running: takes the "ready" banner down
     // Each worker takes the next chunk until none are left. One abort
     // (Stop, a newer check, a failure) cancels every chunk in flight.
     let next = 0;
@@ -4421,6 +4431,7 @@
           });
           showFleetProgress(results.length, devices.length);
           fleetShown = { asked: devices.length, note, at: Date.now(), name };
+          fleetResultsListId = listId;
           showFleetResults(results, template, signature, readablePx, null, canvases);
         }
       } catch (err) {
@@ -4457,6 +4468,11 @@
     // Complete: compare with the last complete check of the same list.
     const counts = fleetCounts(results);
     const previous = fleetLast && fleetLast.listId === listId ? fleetLast.counts : null;
+    fleetResultsListId = listId;
+    if (fleetTrend.listId !== listId) fleetTrend = { listId, checks: [] };
+    const last = fleetTrend.checks[fleetTrend.checks.length - 1];
+    fleetTrend.checks = [...fleetTrend.checks, { n: last ? last.n + 1 : 1, attention: counts.attention }].slice(-TREND_MAX);
+    trendAt = null;
     showFleetResults(results, template, signature, readablePx, previous, canvases);
     fleetLast = { listId, counts };
     const warned = counts.attention;
@@ -4604,6 +4620,117 @@
     })).sort((a, b) => b.devices - a.devices || a.index - b.index);
   }
 
+  // ── Trend: "need attention", check by check ──
+  const needWords = (n) => `${n.toLocaleString()} ${n === 1 ? 'needs' : 'need'} attention`;
+  const TREND = { width: 200, height: 44, pad: 7 };
+
+  function trendX(i, count) {
+    return TREND.pad + (i * (TREND.width - 2 * TREND.pad)) / (count - 1);
+  }
+
+  function drawFleetTrend() {
+    const { checks, listId } = fleetTrend;
+    const show = listId === fleetResultsListId && checks.length > 1;
+    $('#fleetTrend').hidden = !show;
+    if (!show) return;
+    const count = checks.length;
+    const at = trendAt === null ? count - 1 : Math.min(trendAt, count - 1);
+    // Zero is the baseline, so the line reaching it means every device fits.
+    const top = Math.max(1, ...checks.map((c) => c.attention));
+    const floor = TREND.height - TREND.pad;
+    const y = (n) => floor - (n / top) * (floor - TREND.pad);
+    const xy = checks.map((c, i) => [trendX(i, count), y(c.attention)]);
+    const mark = (tag, attrs) => {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      Object.entries(attrs).forEach(([k, v]) => node.setAttribute(k, v));
+      return node;
+    };
+    const svg = $('#fleetTrendPlot svg');
+    svg.setAttribute('viewBox', `0 0 ${TREND.width} ${TREND.height}`);
+    svg.replaceChildren(
+      mark('line', { class: 'tpl-fleet-trend-zero', x1: TREND.pad, x2: TREND.width - TREND.pad, y1: floor, y2: floor }),
+      mark('line', { class: 'tpl-fleet-trend-cursor', x1: xy[at][0], x2: xy[at][0], y1: 0, y2: TREND.height }),
+      mark('polyline', { class: 'tpl-fleet-trend-line', points: xy.map((p) => p.join(',')).join(' ') }),
+      ...xy.map(([cx, cy], i) => {
+        const latest = i === count - 1;
+        return mark('circle', { cx, cy, r: latest ? 4.5 : i === at ? 4 : 2.5,
+          class: `tpl-fleet-trend-point${latest ? ' is-latest' : ''}${i === at ? ' is-at' : ''}` });
+      }),
+    );
+    const said = (c) => `Check ${c.n}: ${needWords(c.attention)}`;
+    $('#fleetTrendValue').textContent = needWords(checks[count - 1].attention);
+    // The latest is already in the value; a point is named while it is picked.
+    $('#fleetTrendSay').textContent = trendAt === null ? `over ${count} checks` : said(checks[at]);
+    const plot = $('#fleetTrendPlot');
+    plot.setAttribute('aria-valuemin', String(checks[0].n));
+    plot.setAttribute('aria-valuemax', String(checks[count - 1].n));
+    plot.setAttribute('aria-valuenow', String(checks[at].n));
+    plot.setAttribute('aria-valuetext', said(checks[at]));
+  }
+
+  function bindFleetTrend() {
+    const plot = $('#fleetTrendPlot');
+    const pick = (i) => {
+      const end = fleetTrend.checks.length - 1;
+      trendAt = i === null ? null : Math.max(0, Math.min(end, i));
+      drawFleetTrend();
+    };
+    // The whole plot is the target: the point nearest the pointer is picked.
+    const near = (e) => {
+      const box = plot.querySelector('svg').getBoundingClientRect();
+      const x = ((e.clientX - box.left) / box.width) * TREND.width;
+      const count = fleetTrend.checks.length;
+      pick(Math.round(((x - TREND.pad) / (TREND.width - 2 * TREND.pad)) * (count - 1)));
+    };
+    plot.addEventListener('pointermove', near);
+    plot.addEventListener('pointerdown', near);
+    plot.addEventListener('pointerleave', (e) => {
+      if (e.pointerType === 'mouse' && document.activeElement !== plot) pick(null);
+    });
+    plot.addEventListener('focus', () => { if (trendAt === null) pick(fleetTrend.checks.length - 1); });
+    plot.addEventListener('blur', () => pick(null));
+    plot.addEventListener('keydown', (e) => {
+      const end = fleetTrend.checks.length - 1;
+      const at = trendAt === null ? end : trendAt;
+      const to = { ArrowLeft: at - 1, ArrowDown: at - 1, ArrowRight: at + 1, ArrowUp: at + 1, Home: 0, End: end }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      pick(to);
+    });
+  }
+
+  // ── Ready for every device ──
+  // The one moment the check pays off: every row of this list, checked against
+  // this design, with no warnings. Anything less shows nothing here.
+  function drawFleetReady(preflight) {
+    const banner = $('#fleetReady');
+    const n = fleetResults.length;
+    const finished = !fleetRun && n > 0 && n === fleet.length && fleetResultsListId === fleetListId
+      && fleetSignature === fleetTemplate();
+    const ready = finished && !fleetLeftOut && fleetResults.every((r) => !r.warnings.length);
+    // The entrance plays once: a re-check after an edit that stays good is quiet.
+    if (finished && !ready) readySeen = false;
+    if (ready && banner.hidden) {
+      banner.classList.toggle('is-new', !readySeen);
+      readySeen = true;
+    }
+    if (!ready) {
+      readyAsked = false;
+      $('#fleetReadySaid').textContent = '';
+    }
+    banner.hidden = !ready;
+    if (!ready) return;
+    const where = fleetCanvases ? ' on every canvas' : '';
+    $('#fleetReadyDetail').textContent = n === 1 ? `Your 1 device fits${where} with no warnings.`
+      : `All ${n.toLocaleString()} devices fit${where} with no warnings.`;
+    // The devices fit, but JAWA may still refuse the design for another reason.
+    const fail = preflight.find((l) => l.state === 'fail');
+    $('#fleetReadyBut').hidden = !fail;
+    $('#fleetReadyBut').textContent = fail ? `⚠ Before you send it: ${fail.text}` : '';
+    const set = inSet() ? state.set.canvases.length : 0;
+    $('#fleetReadyDownloadText').textContent = set ? `Download set (${set} templates)` : "Download for JAWA's template store";
+  }
+
   function drawFleetSummary(results, readablePx, previous) {
     const counts = fleetCounts(results);
     const total = results.length;
@@ -4616,6 +4743,7 @@
     $('#fleetFitCount').textContent = counts.fit.toLocaleString();
     $('#fleetFitOf').textContent = `of ${plural(total, 'device')} ${counts.fit === 1 ? 'fits' : 'fit'}`
       + `${fleetCanvases ? ' every canvas' : ''} with no warnings`;
+    drawFleetTrend();
     const delta = $('#fleetDelta');
     delta.hidden = !previous;
     delta.replaceChildren(...(previous ? [fleetChange(counts.attention, previous.attention, 'need attention')] : []));
@@ -5487,7 +5615,8 @@
     $('#fleetRemember').checked = on;
     $('#fleetRememberState').textContent = on ? 'On' : 'Off';
     try {
-      if (on) localStorage.setItem(FLEET_KEY, JSON.stringify({ name: fleetFileName, devices: fleet, lines: fleetLines }));
+      if (on) localStorage.setItem(FLEET_KEY,
+        JSON.stringify({ name: fleetFileName, devices: fleet, lines: fleetLines, leftOut: fleetLeftOut }));
       else localStorage.removeItem(FLEET_KEY);
     } catch (err) {
       if (on) {
@@ -5507,6 +5636,7 @@
       ? saved.lines.slice(0, FLEET_MAX) : fleet.map((_, i) => i + 2);
     fleetFileName = saved.name || 'a CSV';
     fleetNote = '';
+    fleetLeftOut = saved.leftOut || 0;
     fleetListId += 1;
     $('#fleetFitSay').replaceChildren(); // a new list: the last fit note is not about it
     $('#fleetRememberedText').textContent = `${plural(fleet.length, 'device')} from ${fleetFileName}, remembered in this browser.`;
@@ -5555,6 +5685,8 @@
       fleetLines = lines.slice(0, FLEET_MAX);
       fleetFileName = file.name;
       fleetListId += 1;
+      fleetLeftOut = devices.length - fleet.length; // before setRemember() keeps it
+      readySeen = false;
       $('#fleetFitSay').replaceChildren();
       $('#fleetRemembered').hidden = true;
       $('#fleetRememberRow').hidden = false;
@@ -5575,6 +5707,11 @@
       $('#fleetTry').focus();
     });
     $('#fleetStaleRecheck').addEventListener('click', checkFleet);
+    bindFleetTrend();
+    $('#fleetReadyDownload').addEventListener('click', () => {
+      readyAsked = true;
+      $('#downloadPackage').click();
+    });
     $('#fleetStop').addEventListener('click', stopFleet);
     $('#fleetReport').addEventListener('click', fleetReport);
     bindProof();
@@ -5595,6 +5732,8 @@
 
   function ioStatus(text, action) {
     statusLine($('#ioStatus'), text, action);
+    // The page's status line is far above the banner's button; answer there too.
+    if (readyAsked) $('#fleetReadySaid').textContent = text;
   }
 
   // Opening a template replaced library assets: their old copies wait in
@@ -5967,6 +6106,7 @@
       : ready ? 'Ready: Download for JAWA' : "Download for JAWA's template store";
     $('#downloadPackage').classList.toggle('is-ready', ready && !set);
     $('#downloadPackage i').className = `fas ${set ? 'fa-file-archive' : ready ? 'fa-circle-check' : 'fa-file-export'}`;
+    drawFleetReady(lines);
     const passed = lines.filter((l) => l.state === 'ok').length;
     $('#preflightVerdict').textContent = ready ? '✓ Ready to send to JAWA.'
       : `${passed} of ${lines.length} checks pass. The download still works.`;

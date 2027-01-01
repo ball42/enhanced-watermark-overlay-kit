@@ -466,9 +466,21 @@
                         </div>
                         <section id="fleetSummary" class="tpl-fleet-summary" aria-label="Fleet summary" hidden>
                             <p id="fleetStale" class="rb-alert rb-alert--warn tpl-fleet-stale" hidden><i class="fas fa-clock-rotate-left" aria-hidden="true"></i> <span><strong>Out of date:</strong> the template changed after this check.</span> <button type="button" class="rb-btn rb-btn--outline rb-btn--sm ewok-btn--neutral" id="fleetStaleRecheck">Check again</button></p>
+                            {# Shown only while a complete check of this design has no warnings (drawFleetReady()). #}
+                            <div id="fleetReady" class="tpl-fleet-ready" hidden>
+                                <h4 class="tpl-fleet-ready-title"><span aria-hidden="true">✓</span> Ready for every device</h4>
+                                <p class="tpl-fleet-ready-say" id="fleetReadyDetail"></p>
+                                <p class="tpl-fleet-ready-say" id="fleetReadyBut" hidden></p>
+                                <button type="button" class="rb-btn rb-btn--outline tpl-fleet-ready-go" id="fleetReadyDownload"><i class="fas fa-file-export" aria-hidden="true"></i> <span id="fleetReadyDownloadText">Download for JAWA's template store</span></button>
+                                <p class="tpl-fleet-ready-say" id="fleetReadySaid"></p>
+                            </div>
                             <div class="tpl-fleet-body">
                                 <p class="tpl-fleet-hero"><span class="tpl-fleet-figure" id="fleetFitCount"></span> <span class="tpl-fleet-figure-of" id="fleetFitOf"></span> <span class="rb-badge rb-badge--warn tpl-fleet-hero-stale" id="fleetFitStale" hidden><i class="fas fa-clock-rotate-left" aria-hidden="true"></i> Out of date</span></p>
                                 <p class="tpl-fleet-delta" id="fleetDelta" hidden></p>
+                                <div class="tpl-fleet-trend" id="fleetTrend" hidden>
+                                    <div class="tpl-fleet-trend-plot" id="fleetTrendPlot" role="slider" tabindex="0" aria-label="Devices that need attention, check by check"><svg aria-hidden="true" focusable="false"></svg></div>
+                                    <p class="tpl-fleet-trend-words"><strong id="fleetTrendValue"></strong> <span id="fleetTrendSay"></span></p>
+                                </div>
                                 <div class="tpl-fleet-bar" id="fleetBar" role="img"></div>
                                 <div class="tpl-fleet-filters" id="fleetFilters" role="group" aria-label="Show devices"></div>
                                 <section class="tpl-fleet-names" id="fleetNames" aria-labelledby="fleetNamesHeading" hidden>
