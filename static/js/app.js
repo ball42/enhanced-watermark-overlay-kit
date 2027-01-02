@@ -373,15 +373,9 @@
         downloadSection.style.display = 'block';
         compareBtn.style.display = '';
       } else if (reply.status === 410) {
-        // The upload was cleaned up: it cannot be processed again.
-        currentFilename = null;
-        previewAbort = null;
-        previewDirty = false;
         showStatus(reply.error, 'error');
         showToast(reply.error, 'error');
-        setStale(false);
-        setLoading(processBtn, false);
-        processBtn.disabled = true;
+        forgetUpload();
         return;
       } else {
         showStatus('Not processed: ' + reply.error, 'error');
@@ -402,6 +396,19 @@
     }
     setStale(false);
     setLoading(processBtn, false);
+  }
+
+  // The upload was cleaned up: nothing can be made from it any more, so
+  // nothing offers to.
+  function forgetUpload() {
+    showOriginal(false); // while there is still one to let go of
+    cancelPreview();
+    currentFilename = null;
+    setStale(false);
+    setLoading(processBtn, false);
+    processBtn.disabled = true;
+    downloadSection.style.display = 'none';
+    compareBtn.style.display = 'none';
   }
 
   // ── Download ────────────────────────────────
@@ -999,16 +1006,57 @@
     img.id = 'preview-image';
     img.alt = 'Preview';
     img.src = src;
-    img.addEventListener('error', () => {
-      previewContainer.innerHTML = '<p>Failed to load preview</p>';
-      showToast('Preview image failed to load', 'error');
-    });
+    img.addEventListener('error', () => sayNotShown(img));
+    img.addEventListener('load', () => showPicture(img, true));
 
     // Click-to-place handler
     img.addEventListener('click', handlePreviewClick);
 
     wrapper.appendChild(img);
     previewContainer.appendChild(wrapper);
+  }
+
+  // The picture, or the words that stand in its place in the same frame.
+  function showPicture(img, shown, words = '') {
+    const old = img.parentElement.querySelector('.preview-missing');
+    if (old) old.remove();
+    img.hidden = !shown;
+    if (shown) return;
+    const line = document.createElement('p');
+    line.className = 'preview-missing';
+    line.textContent = words;
+    img.after(line);
+  }
+
+  // Why EWOK doesn't give this picture, or null when it does.
+  async function askWhy(url) {
+    try {
+      const response = await fetch(url, { cache: 'no-store' });
+      if (response.ok) {
+        if (response.body) response.body.cancel();
+        return null;
+      }
+      const body = await response.json().catch(() => null);
+      return { gone: response.status === 404, error: (body && body.error) || UNEXPECTED };
+    } catch (err) {
+      return { gone: false, error: NOT_RUNNING };
+    }
+  }
+
+  // An <img> only says that it failed, so ask EWOK why: the upload first,
+  // since without it nothing can be made again.
+  async function sayNotShown(img) {
+    const src = img.getAttribute('src');
+    const upload = await askWhy('/api/original/' + currentFilename);
+    const why = upload || await askWhy(src)
+      || { error: 'The picture did not load. Click Update preview to try again.' };
+    // Another picture is on its way by now, and says so itself if it fails.
+    if (!img.isConnected || img.getAttribute('src') !== src) return;
+    const words = 'Not shown: ' + why.error;
+    showPicture(img, false, words);
+    showStatus(words, 'error');
+    showToast(words, 'error');
+    if (upload && upload.gone) forgetUpload();
   }
 
   // ── Compare with the original ───────────────
@@ -1018,7 +1066,9 @@
   function showOriginal(on) {
     const img = $('#preview-image');
     if (!img || !processedFilename || !currentFilename) return;
-    img.src = on ? '/api/original/' + currentFilename : '/api/preview/' + processedFilename;
+    const src = (on ? '/api/original/' + currentFilename : '/api/preview/' + processedFilename);
+    // The same address again would load the picture, or fail to, once more.
+    if (img.getAttribute('src') !== src) img.src = src;
     $('#compareLabel').textContent = on ? 'Showing original' : 'Hold to see original';
   }
 

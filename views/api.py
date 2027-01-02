@@ -32,6 +32,7 @@ PREVIEW_JPEG_QUALITY = 85
 # Upload names are "<uuid4>_<name>" (upload_file below).
 UPLOAD_NAME = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}_')
 EXPIRED = 'This upload expired after an hour without use. Upload it again.'
+PREVIEW_EXPIRED = 'This preview expired after an hour without use. Click Update preview to make it again.'
 UNEXPECTED = 'EWOK hit an error; the log has details.'
 TOO_SLOW = ('That text would take too long to draw. Use a smaller text size, a weaker effect, '
             'or fewer or shorter texts.')
@@ -495,7 +496,7 @@ def preview_file(filename):
     """Preview processed image file"""
     filepath = safe_filepath(filename, temp_folder())
     if not filepath or not os.path.exists(filepath):
-        return jsonify({'error': 'File not found'}), 404
+        return jsonify({'error': PREVIEW_EXPIRED}), 404
     mark_used(filepath)
     return send_file(filepath)
 
@@ -504,6 +505,6 @@ def preview_original(filename):
     """Preview original uploaded image file"""
     filepath = safe_filepath(filename, upload_folder())
     if not filepath or not os.path.exists(filepath):
-        return jsonify({'error': 'File not found'}), 404
+        return jsonify({'error': EXPIRED}), 404
     mark_used(filepath)
     return send_file(filepath)
