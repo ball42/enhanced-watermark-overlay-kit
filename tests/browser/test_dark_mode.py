@@ -1,4 +1,4 @@
-"""Both pages in a browser: they follow the OS theme, the navbar toggle
+"""Every page in a browser, the one for a wrong address too: they follow the OS theme, the navbar toggle
 switches and saves it, and in dark the preview frame is a dark checkerboard."""
 
 import pytest
@@ -16,7 +16,7 @@ def luminance(value):
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
-@pytest.mark.parametrize("path", ["/", "/template"])
+@pytest.mark.parametrize("path", ["/", "/template", "/no-such-page"])
 def test_pages_follow_the_os_setting(page, path):
     page.emulate_media(color_scheme="dark")
     page.goto(path)

@@ -16,19 +16,7 @@
     <link rel="stylesheet" href="{{ static_v('vendor/fontawesome/css/icons.min.css') }}">
 </head>
 <body>
-    <header class="ewok-nav">
-        <a class="ewok-brand" href="/"><img src="{{ static_v('ewok-64.png') }}" width="32" height="32" alt=""> EWOK</a>
-        <span class="ewok-tagline">Watermarks, wallpapers and Brander templates</span>
-        <nav class="mode-nav" aria-label="Mode">
-            <a href="/">Photo</a>
-            <a href="/template" aria-current="page">Template</a>
-        </nav>
-        <button type="button" class="ewok-theme-toggle" data-roster-theme-toggle aria-pressed="false" title="Dark mode">
-            <svg class="icon-moon" aria-hidden="true"><use href="{{ static_v('css/vendor/icons.svg') }}#moon"></use></svg>
-            <svg class="icon-sun" aria-hidden="true"><use href="{{ static_v('css/vendor/icons.svg') }}#sun"></use></svg>
-            <span class="visually-hidden">Dark mode</span>
-        </button>
-    </header>
+    {% with mode = 'template' %}{% include '_nav.html' %}{% endwith %}
     <main class="container">
         <div class="page-intro">
             <h1>Template designer</h1>

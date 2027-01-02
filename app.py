@@ -5,7 +5,11 @@ Main application entry point: `ewok` (or `python app.py`) serves on
 """
 
 import argparse
+import errno
+import itertools
 import os
+import socket
+import sys
 import threading
 import webbrowser
 
@@ -31,6 +35,26 @@ def pillow_line_on_start():
         print(f"Warning: {check['warning']}")
 
 
+def port_free(port):
+    """Whether EWOK can serve on this port, asked the way the server will ask."""
+    with socket.socket() as probe:
+        if os.name == "posix":  # as http.server does: a port just let go of is free
+            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind((config.HOST, port))
+        except OSError as err:
+            if err.errno == errno.EADDRINUSE:
+                return False
+            raise
+    return True
+
+
+def another_port(port):
+    """The next free port after this one, to suggest."""
+    after = itertools.chain(range(port + 1, 65536), range(5055, port))
+    return next(filter(port_free, after))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="ewok",
@@ -41,8 +65,12 @@ def main(argv=None):
                         help="Open the template designer in the default browser.")
     args = parser.parse_args(argv)
     url = f"http://{config.HOST}:{args.port}"
-    # The debug reloader runs this twice; only the first process speaks.
+    # The debug reloader runs this twice; only the first process speaks, and
+    # only it checks the port: it holds the port for the second.
     if os.environ.get("WERKZEUG_RUN_MAIN") != "true":
+        if not port_free(args.port):
+            sys.exit(f"Port {args.port} is in use (is EWOK already running? open {url}/template). "
+                     f"Start on another port with: uv run ewok --port {another_port(args.port)}")
         move_library_on_start()
         pillow_line_on_start()
     print(f"EWOK on {url}  (Template designer: /template)")

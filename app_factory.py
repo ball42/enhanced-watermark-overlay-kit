@@ -6,7 +6,7 @@ Following the application factory pattern for better modularity
 import logging
 import os
 
-from flask import Flask
+from flask import Flask, render_template
 
 logging.basicConfig(
     level=logging.INFO,
@@ -53,7 +53,8 @@ def create_app(config_name=None):
         return jsonify(error=f"That file is larger than {mb} MB."), 413
 
     # The pages read /api/ errors as JSON, so these answers are JSON there
-    # too; other paths keep Flask's HTML pages.
+    # too. A mistyped page address gets a page with links to the two there
+    # are; the rest keep Flask's HTML pages.
     API_ERRORS = {
         403: "EWOK refuses requests from other sites and other computers.",
         404: "EWOK has no such item.",
@@ -63,6 +64,8 @@ def create_app(config_name=None):
     def api_error(err):
         if request.path.startswith("/api/"):
             return jsonify(error=API_ERRORS[err.code]), err.code
+        if err.code == 404:
+            return render_template("not_found.html"), 404
         return err
 
     for code in API_ERRORS:

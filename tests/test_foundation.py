@@ -45,6 +45,7 @@ def test_entry_point_serves_on_localhost(monkeypatch):
         ewok_app.app, "run", lambda **kwargs: seen.update(kwargs)
     )
     monkeypatch.delenv("EWOK_PORT", raising=False)
+    monkeypatch.setattr(ewok_app, "port_free", lambda port: True)  # an EWOK may be running here
     ewok_app.main([])
     assert seen["host"] == "127.0.0.1"
     assert seen["port"] == 5055
@@ -58,6 +59,7 @@ def test_entry_point_port_option(monkeypatch):
     monkeypatch.setattr(
         ewok_app.app, "run", lambda **kwargs: seen.update(kwargs)
     )
+    monkeypatch.setattr(ewok_app, "port_free", lambda port: True)
     ewok_app.main(["--port", "6001"])
     assert seen["port"] == 6001
     assert seen["host"] == "127.0.0.1"
@@ -114,6 +116,7 @@ def test_open_flag_opens_the_designer(monkeypatch):
         def start(self):
             pass
 
+    monkeypatch.setattr(ewok_app, "port_free", lambda port: True)
     monkeypatch.setattr(ewok_app.threading, "Timer", FakeTimer)
     monkeypatch.setattr(ewok_app.app, "run", lambda **kwargs: None)
     monkeypatch.delenv("WERKZEUG_RUN_MAIN", raising=False)

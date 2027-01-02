@@ -7,6 +7,7 @@ import pytest
 
 from tests.browser.test_template_fleet_stale_contrast import AXE
 from tests.browser.test_template_phone_targets import SMALL, TINY
+from utils.proof_sheet import unprintable
 
 CSV = ("device_name,asset_tag,jss_id,location.building\r\n"
        "North Lobby 1,A-1,1,North Hall\r\n"
@@ -238,3 +239,34 @@ def test_names_the_pdf_cannot_print_are_said_before_the_download(designer):
     page.wait_for_function("document.querySelector('#proofCant').textContent === ''")
     page.emulate_media(media="print")
     assert page.is_hidden("#proofCant")
+
+
+def sheet_in(browser, live_url, locale):
+    """(the date line on screen, the sheet sent for the PDF) in a browser set to this language."""
+    context = browser.new_context(base_url=live_url, locale=locale)
+    try:
+        page = context.new_page()
+        page.goto("/template")
+        page.wait_for_selector("#previewImage:not([hidden])")
+        check(page)
+        page.click("#fleetProof")
+        with page.expect_request(lambda r: r.url.endswith("proof-sheet.pdf")) as sent, page.expect_download():
+            page.click("#proofDownload")
+        return page.inner_text("#proofFacts"), json.loads(sent.value.post_data)
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("locale", ["ja-JP", "zh-CN", "ar-EG"])
+def test_the_pdfs_date_and_counts_are_readable_in_any_browser_language(browser, live_url, locale):
+    facts, sheet = sheet_in(browser, live_url, locale)
+    words = [facts, sheet["facts"], sheet["count"], sheet["summary"], *sheet["notes"],
+             *(g[key] for g in sheet["groups"] for key in ("count", "summary"))]
+    assert unprintable(words) == []
+    assert re.search(r"checked [A-Z][a-z]+ \d{1,2}, \d{4}$", sheet["facts"]), sheet["facts"]
+    assert sheet["count"] == "5 devices"
+
+
+def test_british_english_keeps_its_own_date_order(browser, live_url):
+    facts, _ = sheet_in(browser, live_url, "en-GB")
+    assert re.search(r"checked \d{1,2} [A-Z][a-z]+ \d{4}$", facts), facts

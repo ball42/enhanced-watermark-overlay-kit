@@ -500,6 +500,32 @@ body {
   cursor: crosshair;
 }
 
+/* The words in the picture's place when it does not load. */
+.preview-missing {
+  max-width: 32rem;
+  margin: 0;
+  padding: var(--space-lg);
+  border: 1px dashed var(--color-text-muted);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  cursor: default;
+}
+
+/* ── A wrong address (not_found.html) ──────── */
+
+.not-found {
+  padding: var(--space-lg);
+}
+
+.not-found p {
+  margin: var(--space-xs) 0 var(--space-lg);
+  color: var(--color-text-muted);
+}
+
+.not-found p:last-child {
+  margin-bottom: 0;
+}
+
 .click-indicator {
   position: absolute;
   width: 12px;
