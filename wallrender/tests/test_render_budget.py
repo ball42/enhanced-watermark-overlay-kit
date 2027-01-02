@@ -75,6 +75,8 @@ def render_cost():
         if n >= 3:  # the first few warm up
             renders.append(middle - start)
             flattens.append(end - middle)
+    import warnings
+    warnings.warn(f"MEASURE render {statistics.median(renders) * 1000:.1f} ms, flatten {statistics.median(flattens) * 1000:.1f} ms")
     return statistics.median(renders) / statistics.median(flattens)
 
 
