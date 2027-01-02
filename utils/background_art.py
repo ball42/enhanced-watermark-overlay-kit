@@ -8,11 +8,13 @@ for another canvas. No Flask, and no files but the bytes encode() returns.
 """
 
 import io
+import json
 import math
 import re
 
 from PIL import Image, ImageFilter
 
+from utils import photo_details
 from utils.image_processing import hex_to_rgb
 
 # Where the crop sits in the room it has (0 is left or top, 1 right or bottom)
@@ -22,6 +24,7 @@ TINT = re.compile(r"#[0-9a-fA-F]{6}")
 MAX_BLUR = 0.04  # of the canvas's longer side: the radius at 100%
 FINE_BLUR = 4  # px: a larger radius is drawn on a smaller copy, where it looks the same and takes a tenth of the time
 QUALITY = 92
+NOTE = b"EWOK background "  # starts the JPEG comment that holds a copy's settings
 
 
 def _number(value, low, high):
@@ -87,6 +90,28 @@ def shade(picture, settings):
 def draw(source, size, settings):
     """The background for a canvas of this size, from an opaque RGB picture."""
     return shade(soften(source, size, settings), settings)
+
+
+def with_note(jpeg, note):
+    """A made background with what it was made from and how written in it, as a
+    JPEG comment, for a copy that leaves the library: photo_details.strip()
+    takes it out again and gives back the same file."""
+    words = NOTE + json.dumps(note).encode()
+    at = 2  # after the start, and after JFIF's own segment, which comes first
+    if jpeg[2:4] == b"\xff\xe0":
+        at = 4 + int.from_bytes(jpeg[4:6], "big")
+    return jpeg[:at] + b"\xff\xfe" + (len(words) + 2).to_bytes(2, "big") + words + jpeg[at:]
+
+
+def note_in(data):
+    """What with_note() wrote in a file, not checked yet, or None."""
+    for piece in photo_details.details(data):
+        if piece.startswith(b"\xff\xfe") and piece[4:].startswith(NOTE):
+            try:
+                return json.loads(piece[4 + len(NOTE):])
+            except (ValueError, RecursionError):
+                return None
+    return None
 
 
 def encode(picture):

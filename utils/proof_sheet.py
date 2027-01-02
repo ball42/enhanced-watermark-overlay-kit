@@ -45,6 +45,36 @@ class Type:
         return self._fonts[(px, weight)]
 
 
+def unprintable(texts):
+    """Those of these texts with a character Noto Sans has no picture for,
+    each once: on paper it is a box (Japanese, Chinese, Hebrew, emoji)."""
+    font, known = Type()(48), {}
+
+    def drawn(ch):
+        image = Image.new("L", (96, 96))
+        ImageDraw.Draw(image).text((16, 16), ch, font=font, fill=255)
+        return image.tobytes()
+
+    box = drawn("\U0010fffd")  # no font has this one
+
+    def prints(ch):
+        if ch not in known:
+            known[ch] = ch.isspace() or drawn(ch) != box
+        return known[ch]
+
+    return [text for text in dict.fromkeys(texts) if not all(map(prints, text))]
+
+
+def names(sheet):
+    """Every text on the sheet that someone typed: EWOK's own words all print."""
+    found = [sheet["title"]]
+    for group in sheet["groups"]:
+        found.append(group["name"])
+        for device in group["devices"]:
+            found += [device["name"], device.get("on") or ""]
+    return found
+
+
 def _cut(text, font, width):
     """text, ending in … when it is too wide."""
     if font.getlength(text) <= width:

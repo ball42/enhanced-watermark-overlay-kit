@@ -6,12 +6,13 @@ import base64
 import io
 import json
 import os
+import zipfile
 
 import pytest
 from PIL import Image
 
 import config
-from utils import background_art
+from utils import background_art, photo_details
 from views import template_api
 
 CANVAS = {"width": 300, "height": 600}
@@ -390,3 +391,97 @@ def test_a_photo_too_large_for_a_template_says_so(client, monkeypatch):
     assert "500px" in answer.get_json()["error"]
     assert not library(client)
 
+
+
+# --- The library's .zip carries the settings (EWOK-219) ------------------------
+
+def zipped(client):
+    resp = client.get("/api/template/assets.zip")
+    assert resp.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(resp.data)) as packed:
+        return {name: packed.read(name) for name in packed.namelist()}
+
+
+def put_back(client, name, data):
+    resp = client.post("/api/template/assets", data={"file": (io.BytesIO(data), name)})
+    assert resp.status_code == 201, resp.get_json()
+
+
+def empty_library(monkeypatch, tmp_path, name="another_mac"):
+    (tmp_path / name).mkdir()
+    monkeypatch.setattr(config, "TEMPLATE_ASSETS_FOLDER", str(tmp_path / name))
+
+
+@pytest.mark.parametrize("first", ["lobby.png", "lobby-bg.jpg"])
+def test_a_library_put_back_from_the_zip_keeps_the_settings(client, monkeypatch, tmp_path, first):
+    upload(client)
+    save(client, x=1, darken=30, blur=10, tint={"color": "#0B2545", "strength": 20})
+    want = library(client)["lobby-bg"]["made"]
+    kept = open(os.path.join(config.TEMPLATE_ASSETS_FOLDER, "lobby-bg.jpg"), "rb").read()
+    files = zipped(client)
+    assert sorted(files) == ["lobby-bg.jpg", "lobby.png"]
+    empty_library(monkeypatch, tmp_path)
+    assert library(client) == {}
+    for name in sorted(files, key=lambda n: n != first):
+        put_back(client, name, files[name])
+    assert library(client)["lobby-bg"]["made"] == want
+    # The note travels in the .zip only: the picture kept here is the same file as before.
+    assert open(os.path.join(config.TEMPLATE_ASSETS_FOLDER, "lobby-bg.jpg"), "rb").read() == kept
+    assert zipped(client) == files
+
+
+def test_the_picture_in_the_zip_looks_the_same(client):
+    upload(client)
+    save(client, darken=30)
+    kept = open(os.path.join(config.TEMPLATE_ASSETS_FOLDER, "lobby-bg.jpg"), "rb").read()
+    packed = zipped(client)["lobby-bg.jpg"]
+    assert packed != kept
+    assert photo_details.looks_same(packed, kept)
+    assert photo_details.strip(packed) == kept
+
+
+def test_an_original_kept_with_its_details_is_still_the_original_after(client, monkeypatch, tmp_path):
+    exif = Image.Exif()
+    exif[0x0110] = "Example Phone"
+    buffer = io.BytesIO()
+    halves().save(buffer, "JPEG", exif=exif)
+    path = os.path.join(config.TEMPLATE_ASSETS_FOLDER, "lobby.jpg")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "wb").write(buffer.getvalue())  # as an older EWOK kept it
+    save(client, darken=30)
+    files = zipped(client)
+    assert b"Example Phone" not in files["lobby.jpg"]
+    empty_library(monkeypatch, tmp_path)
+    for name, data in files.items():
+        put_back(client, name, data)
+    assert library(client)["lobby-bg"]["made"]["original"] == "there"
+
+
+def test_an_original_replaced_since_is_still_called_changed_after(client, monkeypatch, tmp_path):
+    upload(client)
+    save(client)
+    upload(client, image=halves(left=(0, 90, 0)))
+    files = zipped(client)
+    empty_library(monkeypatch, tmp_path)
+    for name, data in files.items():
+        put_back(client, name, data)
+    assert library(client)["lobby-bg"]["made"]["original"] == "changed"
+
+
+@pytest.mark.parametrize("note", [b"", b"{", b"[1]", b"[" * 60_000, b'{"source": "lobby"}', b"\xff\xfe",
+                                  b'{"source": 3, "sha256": "", "canvas": {}, "settings": {}}'],
+                         ids=["empty", "cut short", "a list", "deep", "parts missing", "not text", "wrong types"])
+def test_a_note_that_is_not_ours_is_left_out_and_the_picture_kept(client, note):
+    buffer = io.BytesIO()
+    halves().save(buffer, "JPEG", comment=background_art.NOTE + note)
+    put_back(client, "poster.jpg", buffer.getvalue())
+    assert "made" not in library(client)["poster"]
+
+
+def test_settings_noted_here_are_not_changed_by_a_file(client):
+    upload(client)
+    save(client, darken=30)
+    kept = open(os.path.join(config.TEMPLATE_ASSETS_FOLDER, "lobby-bg.jpg"), "rb").read()
+    other = {"source": "lobby", "sha256": "0" * 64, "canvas": CANVAS, "settings": settings(darken=90)}
+    put_back(client, "lobby-bg.jpg", background_art.with_note(kept, other))
+    assert library(client)["lobby-bg"]["made"]["settings"]["darken"] == 30

@@ -840,6 +840,7 @@
       };
       showWarnings(render.device_warnings, $('#deviceWarnings'),
         pickedDevices().length ? 'Fits every selected device.' : 'No devices selected.');
+      showIconNotes(render.icon_notes);
       drawSetWarnings();
       drawWarningTotals();
       stripOutcome('done');
@@ -1007,6 +1008,16 @@
       }
       ul.append(li);
     });
+  }
+
+  // Layers that app icons may cover on the home screen. Notes, not warnings:
+  // no badge, tab or check counts them.
+  function showIconNotes(notes) {
+    $('#iconNotes').replaceChildren(...notes.map((note) => {
+      const li = el('li', 'rb-alert rb-alert--info is-note');
+      appendWarning(li, note);
+      return li;
+    }));
   }
 
   // wallrender counts layers from 0; this page numbers them from 1.
@@ -5379,6 +5390,7 @@
 
   let proofBuilding = null; // the one building shown, or null for every one
   let proofFrom = 0; // how far down the designer was
+  let proofAsked = null; // the sheet whose names EWOK was last asked about
 
   const fitWords = (n, warned) => {
     if (warned) return `${warned.toLocaleString()} ${warned === 1 ? 'needs' : 'need'} attention`;
@@ -5449,6 +5461,27 @@
     return line;
   }
 
+  // The PDF has one font, and the browser has many: say which names it can't
+  // print before anyone downloads it. EWOK knows, since it holds the font.
+  async function sayUnprintable(sheet) {
+    const line = $('#proofCant');
+    line.textContent = '';
+    proofAsked = sheet;
+    const typed = [sheet.title, ...sheet.groups.flatMap((g) => [g.name, ...g.devices.flatMap((d) => [d.name, d.on])])];
+    let cant;
+    try {
+      const resp = await fetch('/api/template/proof-sheet/unprintable', jsonPost({ texts: [...new Set(typed)] }));
+      if (!resp.ok) return;
+      cant = (await resp.json()).texts;
+    } catch (err) {
+      return; // EWOK is away: Download PDF says so
+    }
+    if (proofAsked !== sheet || !cant.length) return; // another building is shown by now
+    const named = cant.length > 4 ? [...cant.slice(0, 3), `${cant.length - 3} more`] : cant;
+    line.replaceChildren(proofMark(false,
+      `The PDF can't print every character in ${inWords(named)}: it shows boxes there. Print shows them all.`));
+  }
+
   function drawProof() {
     const every = proofBuildings();
     if (!every.some(([name]) => name === proofBuilding)) proofBuilding = null;
@@ -5459,6 +5492,7 @@
     $('#proofPick').hidden = every.length < 2;
 
     const sheet = proofModel();
+    sayUnprintable(sheet);
     $('#proofHeading').textContent = sheet.title;
     $('#proofCount').replaceChildren(`${sheet.count} · `, proofMark(sheet.ok, sheet.summary));
     $('#proofFacts').textContent = sheet.facts;

@@ -223,3 +223,18 @@ def test_300_devices_check_and_open_quickly(designer):
       document.querySelector('#proofWall').getBoundingClientRect(); return performance.now() - t; }""")
     assert len(names(page)) == 300
     assert opened < 1500, f"{opened:.0f} ms to open"
+
+
+def test_names_the_pdf_cannot_print_are_said_before_the_download(designer):
+    page = designer
+    check(page, "device_name,location.building\r\n受付 1,North Hall\r\nFront Desk 2,North Hall\r\nFront Desk 3,Annex\r\n")
+    page.click("#fleetProof")
+    page.wait_for_function("document.querySelector('#proofCant').textContent !== ''")
+    said = re.sub(r"\s+", " ", page.inner_text("#proofCant"))
+    assert said == "⚠ The PDF can't print every character in 受付 1: it shows boxes there. Print shows them all."
+    assert "受付 1" in names(page)
+    # On the sheet of a building whose names all print, nothing is said.
+    page.select_option("#proofBuilding", label="Annex (1)")
+    page.wait_for_function("document.querySelector('#proofCant').textContent === ''")
+    page.emulate_media(media="print")
+    assert page.is_hidden("#proofCant")

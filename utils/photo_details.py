@@ -133,6 +133,11 @@ def _split(data):
     return [data], [], 0
 
 
+def details(data):
+    """The pieces strip() takes out of a PNG or JPEG."""
+    return _split(data)[1]
+
+
 def _orientation(data):
     """The way up as Pillow, and so wallrender, reads it: from the EXIF, else the XMP."""
     try:

@@ -192,7 +192,7 @@
                             </label>
                             <a class="rb-btn rb-btn--outline ewok-btn--neutral" id="downloadLibrary" href="/api/template/assets.zip" download hidden><i class="fas fa-file-archive" aria-hidden="true"></i> Download library (.zip)</a>
                         </div>
-                        <p class="tpl-hint">EWOK keeps the only copy of these files. Download the library now and then to keep one elsewhere.</p>
+                        <p class="tpl-hint">EWOK keeps the only copy of these files. Download the library now and then to keep one elsewhere. To put it back, upload its pictures: a background made here keeps its crop and adjustments, and opens on its original photo once that is back too.</p>
                         <p id="assetStatus" class="tpl-status tpl-asset-status" aria-live="polite"></p>
                         <div id="assetPlaces" class="rb-alert rb-alert--warn tpl-places" role="group" aria-labelledby="assetPlacesTitle" hidden>
                             <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
@@ -658,6 +658,7 @@
                         </fieldset>
                         <div id="deviceGrid" class="tpl-device-grid"></div>
                         <ul id="deviceWarnings" class="tpl-warnings"></ul>
+                        <ul id="iconNotes" class="tpl-warnings" aria-label="Layers app icons may cover"></ul>
                     </div>
                     <div role="tabpanel" id="panelStress" class="tpl-tabpanel" aria-labelledby="tabStress" hidden>
                         <label class="tpl-inline tpl-stress-toggle">
@@ -743,6 +744,7 @@
                 </div>
                 <button type="button" class="rb-btn rb-btn--outline ewok-btn--neutral" id="proofPrint"><i class="fas fa-print" aria-hidden="true"></i> Print</button>
                 <button type="button" class="rb-btn" id="proofDownload"><i class="fas fa-file-arrow-down" aria-hidden="true"></i> Download PDF</button>
+                <p class="tpl-status" id="proofCant" role="status"></p>
                 <p class="tpl-status" id="proofStatus" role="status"></p>
             </div>
             <div class="tpl-proof-paper" id="proofPaper">
