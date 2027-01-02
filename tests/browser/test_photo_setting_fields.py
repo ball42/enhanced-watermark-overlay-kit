@@ -1,6 +1,6 @@
 """Photo editor: the selects and number or text boxes in the Watermark
-section and in each text overlay row (.setting-group, and the overlay's own
-text) look and focus like
+section and in each text and image overlay row (.setting-group, and the text
+overlay's own text) look and focus like
 the other fields (.control-group), in light and dark, at phone and desktop
 width, rather than as browser-default controls."""
 
@@ -10,7 +10,10 @@ from .test_photo_live import upload
 
 REFERENCE = "#backgroundType"
 FIELDS = ["#watermarkPosition", "#watermarkSize", ".overlay-font", ".text-effect",
-          ".overlay-size", ".overlay-x", ".overlay-y", ".overlay-text"]
+          ".overlay-size", ".overlay-x", ".overlay-y", ".overlay-text",
+          ".image-overlay-x", ".image-overlay-y", ".image-overlay-width", ".image-overlay-height"]
+# Every typed field and select of both rows, so a new one can't be left out.
+ROW_FIELDS = ":is(.text-overlay-item, .image-overlay-item) :is(select, input[type=text], input[type=number])"
 SAME = ["border-top-width", "border-top-style", "border-top-color", "padding-top", "padding-bottom",
         "padding-left", "padding-right", "background-color", "color", "font-size"]
 # The size box joins its px/% button, so only its outer corners are round.
@@ -26,9 +29,10 @@ def ready(page, tmp_path, width, dark):
     page.set_viewport_size({"width": width, "height": 900})
     page.emulate_media(color_scheme="dark" if dark else "light")
     upload(page, tmp_path)
-    for section in ("backgroundSection", "watermarkSection", "textSection"):
+    for section in ("backgroundSection", "watermarkSection", "textSection", "imageOverlaySection"):
         page.click(f'[data-section="{section}"]')
     page.click('[data-action="add-text"]')
+    page.click('[data-action="add-image-overlay"]')
     page.evaluate("document.querySelector('#backgroundOptions').style.display = 'block'")
     page.wait_for_function("document.getAnimations().every(a => a.playState !== 'running')")
 
@@ -46,6 +50,9 @@ def test_setting_fields_match_the_control_fields(page, tmp_path, width, dark):
     for sel in FIELDS:
         got = style(page, sel, SAME + RADIUS)
         assert got == want, sel
+    rows = page.locator(ROW_FIELDS).evaluate_all(
+        "els => els.filter(e => !e.matches('.color-hex')).map(e => '.' + e.className)")
+    assert sorted(rows) == sorted(sel for sel in FIELDS if "overlay" in sel or sel == ".text-effect")
     assert page.evaluate("document.documentElement.scrollWidth") == width
 
 
@@ -63,7 +70,7 @@ def test_a_setting_field_takes_the_same_focus_ring(page, tmp_path, dark):
     page.wait_for_timeout(250)  # the border and shadow transition
     want = style(page, REFERENCE, ring)
     assert want["box-shadow"] != "none"
-    for sel in ("#watermarkPosition", "#watermarkSize", ".overlay-font", ".overlay-x", ".overlay-text"):
+    for sel in ("#watermarkPosition", "#watermarkSize", ".overlay-font", ".overlay-x", ".overlay-text", ".image-overlay-width"):
         page.focus(sel)
         page.wait_for_timeout(250)
         assert style(page, sel, ring) == want, sel
