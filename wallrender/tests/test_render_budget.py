@@ -47,38 +47,50 @@ def with_logo(background=None):
                                             "box": {"x": 0.35, "y": 0.3, "w": 0.3, "h": 0.14}}]}
 
 
-# A render may cost at most this many flattens. It is about 1 now, and a whole
-# flatten more, about 2, when the opaque canvas is flattened again.
+# A render may cost at most this many flattens. It is about 1 now, and about 2
+# when the opaque canvas is flattened again, here and on GitHub's runner.
 BUDGET = 1.5
 
 
-def render_cost():
-    """The default template's render, in flattens: the median of renders each
-    timed beside one flatten, so a slow or busy machine slows both. CPU time,
-    not wall time: on a loaded machine the wall clock measures the neighbours."""
-    # The reference is in Pillow's own calls, so no change to wallrender changes
-    # it, and holds only what a flatten adds: making a canvas is part of a render
-    # too, and on GitHub's runner a large part.
-    canvas = Image.new("RGBA", (1290, 2796), (11, 37, 69, 255))
-    costs = []
-    for _ in range(24):
+def render_cost(monkeypatch):
+    """The default template's render, in flattens: each render is timed beside
+    one with a flatten more, whose extra time is the unit. So a slow or busy
+    machine slows both. The flatten is timed inside a render because there it
+    costs less than on its own, by an amount that differs between machines.
+    CPU time, not wall time: on a loaded machine the wall clock measures the
+    neighbours."""
+    flatten = wr._flatten
+
+    def one_more(img, opaque=False):
+        # In Pillow's own calls, so no change to wallrender changes the unit.
+        Image.new("RGBA", img.size, (0, 0, 0, 255)).alpha_composite(img)
+        return flatten(img, opaque)
+
+    def timed():
         start = time.thread_time()
         render(DEFAULT, VALUES, no_assets)
-        middle = time.thread_time()
-        Image.new("RGBA", canvas.size, (0, 0, 0, 255)).alpha_composite(canvas)
-        costs.append((middle - start) / (time.thread_time() - middle))
-    return statistics.median(costs[3:])  # the first few warm up
+        return time.thread_time() - start
+
+    plain, more = [], []
+    for _ in range(18):
+        plain.append(timed())
+        with monkeypatch.context() as patch:
+            patch.setattr(wr, "_flatten", one_more)
+            more.append(timed())
+    # The first few warm up.
+    a, b = statistics.median(plain[3:]), statistics.median(more[3:])
+    return a / (b - a)
 
 
-def test_the_default_template_renders_within_its_budget():
-    cost = render_cost()
+def test_the_default_template_renders_within_its_budget(monkeypatch):
+    cost = render_cost(monkeypatch)
     assert cost <= BUDGET, f"a render costs {cost:.2f} flattens"
 
 
 def test_the_budget_notices_an_opaque_canvas_flattened_again(monkeypatch):
     flatten = wr._flatten
     monkeypatch.setattr(wr, "_flatten", lambda img, opaque=False: flatten(img, False))
-    assert render_cost() > BUDGET
+    assert render_cost(monkeypatch) > BUDGET
 
 
 def test_an_opaque_canvas_is_not_composited_over_black(monkeypatch):
@@ -177,7 +189,7 @@ def test_the_cache_stays_within_its_byte_bound():
 
 def test_measure(monkeypatch):
     import warnings
-    plain = [round(render_cost(), 2) for _ in range(8)]
+    plain = [round(render_cost(monkeypatch), 2) for _ in range(8)]
     flatten = wr._flatten
     monkeypatch.setattr(wr, "_flatten", lambda img, opaque=False: flatten(img, False))
-    warnings.warn(f"MEASURE plain {plain} flat {[round(render_cost(), 2) for _ in range(8)]}")
+    warnings.warn(f"MEASURE plain {plain} flat {[round(render_cost(monkeypatch), 2) for _ in range(8)]}")
