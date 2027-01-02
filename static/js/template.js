@@ -4295,7 +4295,10 @@
     role: ['No role variant', 'fa-user-tag'],
     other: ['Other', 'fa-circle-info'],
   };
-  const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+  // For words that also go in the proof sheet's PDF, whose one font has no
+  // Japanese, Chinese or Arabic: the reader's own English, or plain English.
+  const ENGLISH = [...navigator.languages.filter((lang) => /^en\b/i.test(lang)), 'en'];
+  const plural = (n, word) => `${n.toLocaleString(ENGLISH)} ${word}${n === 1 ? '' : 's'}`;
   let fleetResults = [];
   let fleetFilter = 'all';
   let fleetSignature = null; // the template as last checked, to tell when the results go out of date
@@ -5393,7 +5396,7 @@
   let proofAsked = null; // the sheet whose names EWOK was last asked about
 
   const fitWords = (n, warned) => {
-    if (warned) return `${warned.toLocaleString()} ${warned === 1 ? 'needs' : 'need'} attention`;
+    if (warned) return `${warned.toLocaleString(ENGLISH)} ${warned === 1 ? 'needs' : 'need'} attention`;
     return n === 1 ? 'fits' : 'all fit';
   };
 
@@ -5432,10 +5435,10 @@
     const notes = [];
     if (!$('#fleetStale').hidden) notes.push('Out of date: the template changed after this check.');
     if (fleetResults.length < asked) {
-      notes.push(`${(asked - fleetResults.length).toLocaleString()} of ${plural(asked, 'device')} are not here: the check stopped before them.`);
+      notes.push(`${(asked - fleetResults.length).toLocaleString(ENGLISH)} of ${plural(asked, 'device')} are not here: the check stopped before them.`);
     }
     if (note) notes.push(note);
-    const day = new Date(at).toLocaleDateString([], { year: 'numeric', month: 'long', day: 'numeric' });
+    const day = new Date(at).toLocaleDateString(ENGLISH, { year: 'numeric', month: 'long', day: 'numeric' });
     return {
       title: proofTitle(),
       ...sum(shown.flatMap(([, rows]) => rows)),
