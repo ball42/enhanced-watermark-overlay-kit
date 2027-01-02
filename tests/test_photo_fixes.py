@@ -79,7 +79,7 @@ def test_rotation_is_smooth(client):
     resp = client.post("/api/process", json={"filename": name, "rotation": 30})
     out_name = resp.get_json()["processed_filename"]
     out = Image.open(io.BytesIO(client.get(f"/api/preview/{out_name}").data)).convert("L")
-    levels = {v for v in out.getdata() if 10 < v < 245}
+    levels = {v for v, pixels in enumerate(out.histogram()) if pixels and 10 < v < 245}
     assert len(levels) > 10
 
 

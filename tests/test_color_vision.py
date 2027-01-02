@@ -1,12 +1,15 @@
 """The red-green colour-blind view's numbers, and the warning for two roles
 whose wallpapers differ only in a colour that red-green colour blindness hides."""
 
+import io
 import json
 import re
 
 import pytest
+from PIL import Image
 
 from utils import color_vision as cv
+from views import template_api
 
 RED, GREEN, BLUE = "#C62828", "#2E7D32", "#1565C0"
 
@@ -108,6 +111,17 @@ def test_photos_are_left_alone():
     assert about(template({"nurse": {"background": {"asset": "ward"}}, "lobby": role(GREEN)})) == []
 
 
+def test_a_picture_of_one_colour_counts_as_that_colour():
+    flat = {"red": (198, 40, 40), "green": (46, 125, 50)}.get  # any other is a photo
+    def pictures(a, b):
+        return template({"nurse": {"background": {"asset": a}}, "lobby": {"background": {"asset": b}}})
+    assert len(cv.role_warnings(pictures("red", "green"), {}, flat)) == 1
+    assert cv.role_warnings(pictures("red", "red"), {}, flat) == []
+    assert cv.role_warnings(pictures("red", "ward"), {}, flat) == []
+    mixed = template({"nurse": {"background": {"asset": "red"}}, "lobby": role(GREEN)})
+    assert len(cv.role_warnings(mixed, {}, flat)) == 1
+
+
 def test_many_roles_do_not_flood_the_list():
     found = about(template({f"r{n}": role(RED if n % 2 else GREEN) for n in range(50)}))
     assert len(found) == cv.MAX_PAIRS + 1
@@ -135,6 +149,77 @@ def test_the_preview_carries_it_as_a_role_warning(client):
     assert render["kinds"][at] == "role" and len(render["kinds"]) == len(render["warnings"])
     render = preview(client, template({"nurse": role(RED, t="Nurses"), "lobby": role(GREEN, t="Lobby")}, "{{role.t}}"))
     assert not any("red-green" in w for w in render["warnings"])
+
+
+def add(client, name, image, fmt="PNG"):
+    buffer = io.BytesIO()
+    image.save(buffer, fmt)
+    buffer.seek(0)
+    answer = client.post("/api/template/assets", data={"file": (buffer, f"{name}.{fmt.lower()}")})
+    assert answer.status_code == 201, answer.get_json()
+
+
+def photo(seed):
+    """Blocks of many colours, as no flat picture has."""
+    image = Image.new("RGB", (60, 120))
+    image.putdata([((x * seed) % 256, (y * 7) % 256, (x * y * seed) % 256) for y in range(120) for x in range(60)])
+    return image
+
+
+def alike(client, backgrounds):
+    roles = {f"r{n}": {"background": {"asset": name}} for n, name in enumerate(backgrounds)}
+    return [w for w in preview(client, template(roles))["warnings"] if "red-green" in w]
+
+
+@pytest.mark.parametrize("fmt", ["PNG", "JPEG"])
+def test_flat_red_and_green_pictures_get_it_and_photos_do_not(client, fmt):
+    add(client, "red", Image.new("RGB", (400, 800), RED), fmt)
+    add(client, "green", Image.new("RGB", (400, 800), GREEN), fmt)
+    add(client, "ward", photo(3), fmt)
+    add(client, "hall", photo(11), fmt)
+    assert len(alike(client, ["red", "green"])) == 1
+    assert alike(client, ["ward", "hall"]) == []
+    assert alike(client, ["red", "hall"]) == []
+
+
+def test_a_small_mark_on_a_flat_picture_tells_it_apart(client):
+    marked = Image.new("RGB", (400, 800), RED)
+    marked.paste((255, 255, 255), (190, 390, 210, 410))
+    add(client, "red", marked)
+    add(client, "green", Image.new("RGB", (400, 800), GREEN))
+    assert alike(client, ["red", "green"]) == []
+
+
+def test_a_see_through_flat_picture_is_seen_over_black(client):
+    add(client, "red", Image.new("RGBA", (400, 800), (198, 40, 40, 0)))
+    add(client, "green", Image.new("RGB", (400, 800), GREEN))
+    assert alike(client, ["red", "green"]) == []
+
+
+def test_a_missing_picture_is_no_trouble_for_the_warning(client):
+    add(client, "red", Image.new("RGB", (400, 800), RED))
+    assert alike(client, ["red", "nowhere"]) == []
+
+
+def test_each_picture_is_looked_at_once_however_many_roles_and_edits(client, monkeypatch):
+    looked = []
+    real = template_api._one_color
+    monkeypatch.setattr(template_api, "_one_color", lambda *args: looked.append(1) or real(*args))
+    for n in range(12):
+        add(client, f"p{n}", Image.new("RGB", (40, 80), RED if n % 2 else GREEN))
+    names = [f"p{n}" for n in range(12)]
+    assert alike(client, names)
+    assert len(looked) == 12
+    assert alike(client, names * 3)
+    assert len(looked) == 12  # an edit, or more roles on the same pictures, opens none again
+
+
+def test_a_picture_replaced_under_its_name_is_looked_at_again(client):
+    add(client, "red", Image.new("RGB", (400, 800), RED))
+    add(client, "green", Image.new("RGB", (400, 800), GREEN))
+    assert alike(client, ["red", "green"])
+    add(client, "green", Image.new("RGB", (400, 800), BLUE))
+    assert alike(client, ["red", "green"]) == []
 
 
 def test_the_page_filters_with_the_same_numbers(client):

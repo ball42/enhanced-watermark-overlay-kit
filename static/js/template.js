@@ -1365,7 +1365,7 @@
     const lost = art.changed;
     art = null;
     drawArt();
-    drawPreflight();
+    markFleetStale();
     bgStatus(lost ? 'The background changes were not saved.' : '');
   }
 
@@ -1433,10 +1433,10 @@
   function changeArt(change) {
     if (!art) return;
     Object.assign(art.settings, change);
-    const first = !art.changed;
     art.changed = true;
     drawArt();
-    if (first) drawPreflight();
+    markFleetStale(); // the device check is of the background as it was
+    scheduleFleetAuto();
     bgStatus('');
     liveArt();
   }
@@ -4001,18 +4001,46 @@
   // the template, the draft or a download.
 
   const SAMPLES_KEY = 'ewok-sample-devices';
+  // Remove moves a device here with removedAt, for KEEP_DAYS, the same as
+  // removed designs.
+  const SAMPLES_REMOVED_KEY = 'ewok-sample-devices-removed';
   const SAMPLES_MAX = 30;
   let savedSamples = readSavedSamples();
-  let removedSample = null; // { sample, index } for Undo
 
+  function readSampleList(key) {
+    const list = readStored(localStorage, key);
+    return Array.isArray(list) ? list.filter((d) => d && typeof d.name === 'string' && d.name.trim()
+      && d.values && typeof d.values === 'object' && !Array.isArray(d.values)) : [];
+  }
+
+  // Each has a number, n, that it keeps while removed: the list is in that
+  // order, so each comes back to its own place. An older EWOK gave none.
   function readSavedSamples() {
+    let last = 0;
+    return readSampleList(SAMPLES_KEY).slice(0, SAMPLES_MAX).map((d) => {
+      last = Number.isInteger(d.n) && d.n > last ? d.n : last + 1;
+      return { ...d, n: last };
+    });
+  }
+
+  // The last removed first. One that is in both lists (a write cut short) is
+  // saved, not removed. Those past KEEP_DAYS go, by the rules of sweepRemoved().
+  function readRemovedSamples() {
+    const all = readSampleList(SAMPLES_REMOVED_KEY);
+    const ahead = Date.now() - (performance.timeOrigin + performance.now()) > DAY_MS;
+    const left = all.filter((d) => ahead || !(Number.isFinite(d.removedAt) && Date.now() - d.removedAt > KEEP_DAYS * DAY_MS));
+    if (left.length !== all.length) writeRemovedSamples(left);
+    const same = (a, b) => a.n === b.n && JSON.stringify(a.values) === JSON.stringify(b.values);
+    return left.filter((d) => !savedSamples.some((s) => same(s, d)));
+  }
+
+  function writeRemovedSamples(list) {
     try {
-      const list = JSON.parse(localStorage.getItem(SAMPLES_KEY) || '[]');
-      if (!Array.isArray(list)) return [];
-      return list.filter((d) => d && typeof d.name === 'string' && d.name.trim()
-        && d.values && typeof d.values === 'object' && !Array.isArray(d.values)).slice(0, SAMPLES_MAX);
+      if (list.length) localStorage.setItem(SAMPLES_REMOVED_KEY, JSON.stringify(list));
+      else localStorage.removeItem(SAMPLES_REMOVED_KEY);
+      return true;
     } catch (err) {
-      return [];
+      return false;
     }
   }
 
@@ -4058,7 +4086,35 @@
     const list = $('#savedSampleList');
     list.replaceChildren(...savedSamples.map((d, i) => savedSampleRow(d, i)));
     list.hidden = !savedSamples.length;
+    const removed = readRemovedSamples();
+    $('#samplesRemoved').hidden = !removed.length;
+    $('#samplesRemovedCount').textContent = removed.length;
+    $('#samplesRemovedList').replaceChildren(...removed.map((d) => {
+      const dated = Number.isFinite(d.removedAt);
+      return removedRow({
+        name: d.name,
+        how: [`Removed${dated ? ` ${when(d.removedAt)}` : ''}`, d.values.device_name].filter(Boolean).join(' · '),
+        goes: dated ? d.removedAt + KEEP_DAYS * DAY_MS : null,
+        restore: () => restoreSample(d),
+        forget: () => forgetSample(d),
+      });
+    }));
   }
+
+  // The list changed: the pick stays on the same device, or becomes Custom
+  // (the preview keeps its values) when that one is gone.
+  function redrawSamples(before) {
+    const pick = $('#samplePreset').value;
+    if (!pick.startsWith('saved-')) {
+      drawSavedSamples(pick);
+      return;
+    }
+    const { n } = before[Number(pick.slice(6))] || {};
+    const at = savedSamples.findIndex((d) => d.n === n);
+    drawSavedSamples(at < 0 ? 'custom' : `saved-${at}`);
+  }
+
+  const focusSample = (label) => [...$$('.tpl-saved-samples button')].find((b) => b.getAttribute('aria-label') === label)?.focus();
 
   function savedSampleRow(d, i) {
     const li = el('li', 'tpl-saved-item');
@@ -4117,49 +4173,70 @@
     input.select();
   }
 
+  // On the removed list first, then off this one: in both for a moment, never in neither.
   function removeSample(i) {
-    const pick = $('#samplePreset').value;
-    const sample = savedSamples[i];
-    if (!writeSavedSamples(savedSamples.filter((_, j) => j !== i))) {
+    const before = savedSamples;
+    const sample = before[i];
+    const waiting = readRemovedSamples();
+    if (!writeRemovedSamples([{ ...sample, removedAt: Date.now() }, ...waiting])
+      || !writeSavedSamples(before.filter((_, j) => j !== i))) {
       savedSay('Not removed: this browser does not allow EWOK to change it.');
       return;
     }
-    removedSample = { sample, index: i };
-    // Keep the preview on the same values; a removed pick becomes Custom.
-    let next = pick;
-    if (pick === `saved-${i}`) next = 'custom';
-    else if (pick.startsWith('saved-') && Number(pick.slice(6)) > i) next = `saved-${Number(pick.slice(6)) - 1}`;
-    drawSavedSamples(next);
-    const undoBtn = el('button', 'rb-btn rb-btn--ghost rb-btn--sm tpl-status-action', 'Undo');
-    undoBtn.type = 'button';
-    undoBtn.setAttribute('aria-label', `Undo removing ${sample.name}`);
-    undoBtn.addEventListener('click', undoRemoveSample);
-    savedSay(`Removed "${sample.name}" from this browser.`, undoBtn);
+    redrawSamples(before);
+    statusLine($('#savedSampleStatus'), `Removed "${sample.name}". It can be restored for ${KEEP_DAYS} days.`,
+      { text: 'Undo', label: `Undo removing ${sample.name}`, run: () => restoreSample(sample) });
+    focusSample(`Undo removing ${sample.name}`);
   }
 
-  function undoRemoveSample() {
-    if (!removedSample) return;
-    const { sample, index } = removedSample;
-    const list = savedSamples.slice();
-    list.splice(Math.min(index, list.length), 0, sample);
-    if (!writeSavedSamples(list)) { savedSay('Not restored: this browser does not allow EWOK to keep it.'); return; }
-    removedSample = null;
-    const pick = $('#samplePreset').value;
-    const next = pick.startsWith('saved-') && Number(pick.slice(6)) >= index
-      ? `saved-${Number(pick.slice(6)) + 1}` : pick;
-    drawSavedSamples(next);
-    savedSay(`Restored "${sample.name}".`);
+  // Back in its own place, by its number.
+  function restoreSample({ n, name }) {
+    const waiting = readRemovedSamples();
+    const found = waiting.find((d) => d.n === n && d.name === name);
+    if (!found) { // restored or deleted in another tab
+      drawSavedSamples();
+      return;
+    }
+    if (savedSamples.some((d) => d.name === name)) {
+      savedSay(`Not restored: "${name}" is the name of another saved device. Rename that one first.`);
+      return;
+    }
+    if (savedSamples.length >= SAMPLES_MAX) {
+      savedSay(`Not restored: ${SAMPLES_MAX} devices are saved already. Remove one first.`);
+      return;
+    }
+    const before = savedSamples;
+    const { removedAt, ...sample } = found;
+    if (!writeSavedSamples([...before, sample].sort((a, b) => a.n - b.n))) {
+      savedSay('Not restored: this browser does not allow EWOK to keep it.');
+      return;
+    }
+    writeRemovedSamples(waiting.filter((d) => d !== found));
+    redrawSamples(before);
+    savedSay(`Restored "${name}".`);
+    focusSample(`Rename ${name}`);
+  }
+
+  function forgetSample({ n, name }) {
+    if (!confirm(`Delete ${name} forever? It can't be brought back.`)) return;
+    const gone = (d) => d.n === n && d.name === name;
+    const waiting = readRemovedSamples(); // as it is now: another tab may have restored it meanwhile
+    if (!waiting.some(gone)) savedSay(`Not deleted: "${name}" was restored or deleted in another tab.`);
+    else if (!writeRemovedSamples(waiting.filter((d) => !gone(d)))) savedSay('Not deleted: this browser does not allow EWOK to change it.');
+    else savedSay(`Deleted "${name}" forever.`);
+    drawSavedSamples();
+    ($('#samplesRemoved').hidden ? $('#saveSample') : $('#samplesRemoved > summary')).focus();
   }
 
   function saveSample(name) {
     const values = JSON.parse(JSON.stringify(state.values));
     const at = savedSamples.findIndex((d) => d.name === name);
     const list = savedSamples.slice();
-    if (at >= 0) list[at] = { name, values };
+    if (at >= 0) list[at] = { ...list[at], values };
     else if (list.length >= SAMPLES_MAX) {
       savedSay(`Not saved: ${SAMPLES_MAX} devices are saved already. Remove one first.`);
       return false;
-    } else list.push({ name, values });
+    } else list.push({ name, values, n: Math.max(0, ...[...list, ...readRemovedSamples()].map((d) => d.n || 0)) + 1 });
     if (!writeSavedSamples(list)) {
       savedSay('Not saved: this browser does not allow EWOK to keep it.');
       return false;
@@ -4174,6 +4251,12 @@
 
   function bindSavedSamples() {
     drawSavedSamples();
+    window.addEventListener('storage', (e) => { // saved or removed in another tab
+      if (e.key !== SAMPLES_KEY && e.key !== SAMPLES_REMOVED_KEY) return;
+      const before = savedSamples;
+      savedSamples = readSavedSamples();
+      redrawSamples(before);
+    });
     const form = $('#saveSampleForm');
     const input = $('#saveSampleName');
     const open = (on) => {
@@ -4307,16 +4390,19 @@
   // What the check sees: in a set, every canvas (so switching canvases does
   // not make the results out of date); otherwise the template. The name is
   // not drawn, so renaming does not make the results out of date either.
+  // A background being worked on goes along once it is changed, as the stage
+  // shows it; until then it looks like the one in the template.
   function fleetTemplate() {
+    const adjusting = art && art.changed ? artBody() : {};
     if (inSet()) {
       const tset = previewSet();
       delete tset.name;
       delete tset.template.name;
-      return JSON.stringify({ set: tset });
+      return JSON.stringify({ set: tset, ...adjusting, ...(adjusting.adjust ? { adjust_canvas: activeIndex() } : {}) });
     }
     const t = previewable();
     delete t.name;
-    return JSON.stringify({ template: t });
+    return JSON.stringify({ template: t, ...adjusting });
   }
 
   // "iPad: " before a warning from a set's check; nothing for one template.
@@ -4355,7 +4441,7 @@
   let readySeen = false; // the banner has made its entrance for this run of good checks
   let readyAsked = false; // a download was started from the banner
   let fleetChecked = null; // the template as last checked, for layer names
-  let fleetShown = null; // the list the results are from: { asked, note, at, name }
+  let fleetShown = null; // the list the results are from: { asked, note, at, name, unsaved }
 
   function showFleetProgress(done, total) {
     const bar = $('#fleetProgressBar');
@@ -4452,7 +4538,7 @@
             results.push(result);
           });
           showFleetProgress(results.length, devices.length);
-          fleetShown = { asked: devices.length, note, at: Date.now(), name };
+          fleetShown = { asked: devices.length, note, at: Date.now(), name, unsaved: Boolean(subject.adjust) };
           fleetResultsListId = listId;
           showFleetResults(results, template, signature, readablePx, null, canvases);
         }
@@ -4745,8 +4831,9 @@
     const where = fleetCanvases ? ' on every canvas' : '';
     $('#fleetReadyDetail').textContent = n === 1 ? `Your 1 device fits${where} with no warnings.`
       : `All ${n.toLocaleString()} devices fit${where} with no warnings.`;
-    // The devices fit, but JAWA may still refuse the design for another reason.
-    const fail = preflight.find((l) => l.state === 'fail');
+    // The devices fit, but JAWA may still refuse the design for another reason,
+    // or the background they fit is not in it yet.
+    const fail = preflight.find((l) => l.state === 'fail') || preflight.find((l) => l.unsaved);
     $('#fleetReadyBut').hidden = !fail;
     $('#fleetReadyBut').textContent = fail ? `⚠ Before you send it: ${fail.text}` : '';
     const set = inSet() ? state.set.canvases.length : 0;
@@ -5431,12 +5518,13 @@
       const warned = rows.filter((r) => r.warnings.length).length;
       return { count: plural(rows.length, 'device'), ok: !warned, summary: fitWords(rows.length, warned) };
     };
-    const { asked, note, at } = fleetShown;
+    const { asked, note, at, unsaved } = fleetShown;
     const notes = [];
     if (!$('#fleetStale').hidden) notes.push('Out of date: the template changed after this check.');
     if (fleetResults.length < asked) {
       notes.push(`${(asked - fleetResults.length).toLocaleString(ENGLISH)} of ${plural(asked, 'device')} are not here: the check stopped before them.`);
     }
+    if (unsaved) notes.push('Checked with background changes that were not saved yet.');
     if (note) notes.push(note);
     const day = new Date(at).toLocaleDateString(ENGLISH, { year: 'numeric', month: 'long', day: 'numeric' });
     return {
@@ -6144,7 +6232,7 @@
     lines.push(fleetLine());
     if (p && p.rendered) lines.push(warningLine(p));
     if (art && art.changed) {
-      lines.push({ state: 'warn', text: 'Background changes not saved yet',
+      lines.push({ state: 'warn', unsaved: true, text: 'Background changes not saved yet',
         action: ['Show', () => { closePreflight(); showArtPanel(); }] });
     }
     const missing = missingAssetIds();

@@ -167,6 +167,63 @@ def test_download_preview_gives_the_same_picture(client):
     assert near(Image.open(io.BytesIO(answer.data)).convert("RGB").getpixel((5, 5)), (10, 10, 10), 1)
 
 
+def check(client, adjust=None, **body):
+    return client.post("/api/template/preview-batch", json={
+        "devices": [{"device_name": "Kiosk"}], **({"adjust": adjust} if adjust is not None else {}),
+        **(body or {"template": template()})})
+
+
+def thumb(answer, n=0):
+    assert answer.status_code == 200, answer.get_json()
+    url = answer.get_json()["results"][n]["thumb"]
+    return Image.open(io.BytesIO(base64.b64decode(url.split(",", 1)[1]))).convert("RGB")
+
+
+def test_a_device_check_draws_the_picture_on_screen(client):
+    upload(client)
+    light = {"source": "lobby", "settings": settings(x=0)}
+    answer = check(client, light)
+    assert near(thumb(answer).getpixel((3, 3)), (250, 250, 250), 6)
+    assert "contrast" in answer.get_json()["results"][0]["kinds"]
+    dark = check(client, {"source": "lobby", "settings": settings(x=0, darken=80)})
+    assert near(thumb(dark).getpixel((3, 3)), (50, 50, 50), 6)
+    assert dark.get_json()["results"][0]["kinds"] == []
+
+
+def two_canvases(**second):
+    first = template({"color": "#102030"})
+    return {"kind": "wallrender-set", "set_version": 1, "name": "Lobby", "template": first,
+            "canvases": [{"id": "iphone", "label": "iPhone", "canvas": dict(CANVAS), "layers": {}},
+                         {"id": "ipad", "label": "iPad", "canvas": {"width": 600, "height": 600}, "layers": {}, **second}]}
+
+
+def warned(answer):
+    assert answer.status_code == 200, answer.get_json()
+    return ["contrast" in c["kinds"] for c in answer.get_json()["results"][0]["canvases"]]
+
+
+def test_a_set_is_checked_with_it_on_the_canvases_that_show_it(client):
+    upload(client, image=halves(left=(250, 250, 250), right=(250, 250, 250)))
+    light = {"source": "lobby", "settings": settings()}
+    own = {"background": {"color": "#102030"}}
+    assert warned(check(client, set=two_canvases())) == [False, False]
+    assert warned(check(client, light, set=two_canvases())) == [True, True]
+    assert warned(check(client, light, set=two_canvases(**own))) == [True, False]
+    assert warned(check(client, light, set=two_canvases(**own), adjust_canvas=1)) == [False, True]
+
+
+@pytest.mark.parametrize("canvas", [-1, 1, "0", True, 1.0])
+def test_a_check_for_a_canvas_that_is_not_there_is_refused(client, canvas):
+    upload(client)
+    answer = check(client, {"source": "lobby", "settings": settings()}, template=template(), adjust_canvas=canvas)
+    assert answer.status_code == 400 and "adjust_canvas" in answer.get_json()["error"]
+
+
+def test_a_device_check_of_a_gone_picture_says_so(client):
+    answer = check(client, {"source": "lobby", "settings": settings()})
+    assert answer.status_code == 404 and "no longer" in answer.get_json()["error"]
+
+
 def test_a_role_with_its_own_background_is_said_to_hide_it(client):
     upload(client)
     t = template(roles={"attribute": "Role", "variants": {"desk": {"background": {"color": "#112233"}}}})

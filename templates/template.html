@@ -420,6 +420,11 @@
                             <ul id="savedSampleList" class="tpl-saved-list" aria-label="Saved sample devices"></ul>
                             <p id="savedSampleStatus" class="tpl-status" aria-live="polite"></p>
                             <p class="tpl-hint">Saved devices stay in this browser. They are never part of a download.</p>
+                            <details id="samplesRemoved" class="tpl-removed" hidden>
+                                <summary>Recently removed (<span id="samplesRemovedCount">0</span>)</summary>
+                                <p class="tpl-hint">Each device waits here for 30 days, then goes for good.</p>
+                                <ol id="samplesRemovedList" class="tpl-downloads-list"></ol>
+                            </details>
                         </div>
                         <h3 class="tpl-subheading">Your devices</h3>
                         <p class="tpl-hint">Check the template against a device list, such as a Jamf Pro inventory export. The header row names the values (<code>device_name</code>, <code>asset_tag</code>, <code>location.building</code>). Up to 300 rows. EWOK keeps nothing from the file unless you turn on Remember, which keeps it in this browser only.</p>

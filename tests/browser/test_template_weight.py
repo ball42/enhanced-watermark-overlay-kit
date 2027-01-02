@@ -9,7 +9,7 @@ from PIL import Image
 
 def ink(data_url):
     img = Image.open(io.BytesIO(base64.b64decode(data_url.split(",", 1)[1]))).convert("L")
-    return sum(1 for v in img.getdata() if v > 127)
+    return sum(img.histogram()[128:])
 
 
 def draft_layer(page, i):
