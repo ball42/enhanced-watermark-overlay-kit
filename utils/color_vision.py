@@ -82,10 +82,12 @@ def _rgb(color):
     return tuple(round(c * share) for c in (r, g, b))
 
 
-def _roles(template, values):
+def _roles(template, values, flat):
     """(name in the warning, words printed, background colour) for each role
-    whose background is a colour. Photos are left alone: what is in them
-    tells them apart, or not, in ways a colour can't answer."""
+    whose background is a colour, or a picture of one colour. Photos are left
+    alone: what is in them tells them apart, or not, in ways a colour can't
+    answer."""
+    pictures = {}  # each asked about once, however many roles show it
     roles = template.get("roles") or {}
     named = [(f"'{key}'", key) for key in roles.get("variants") or {}]
     if (roles.get("empty") or {}).get("background"):
@@ -97,19 +99,27 @@ def _roles(template, values):
         resolved, known = resolve(template, {**values, "role": role})
         background = resolved["background"]
         if "asset" in background:
+            asset = background["asset"]
+            if asset not in pictures:
+                pictures[asset] = flat(asset)
+            rgb = pictures[asset]
+        else:
+            rgb = _rgb(background["color"])
+        if rgb is None:
             continue
         # A QR code is not a word: nobody tells two apart by eye.
         words = tuple(" ".join(substitute(layer["text"], known).split())
                       for layer in template["layers"] if layer["type"] == "text")
-        yield name, words, _rgb(background["color"])
+        yield name, words, rgb
 
 
-def role_warnings(template, values):
+def role_warnings(template, values, flat=lambda asset_id: None):
     """A warning for each two roles that print the same words and differ only
     in a background colour that red-green colour blindness hides. Assumes the
-    template has validated."""
+    template has validated. flat(asset_id) is the (r, g, b) of a picture that
+    is one colour all over, and None for any other."""
     roles = [(name, words, _lab(rgb), {kind: _lab(simulate(rgb, kind)) for kind in KINDS})
-             for name, words, rgb in _roles(template, values)]
+             for name, words, rgb in _roles(template, values, flat)]
     pairs = []
     for (a, a_words, a_lab, a_seen), (b, b_words, b_lab, b_seen) in itertools.combinations(roles, 2):
         apart = _apart(a_lab, b_lab)

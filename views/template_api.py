@@ -274,7 +274,7 @@ def preview():
     newer = newer_than(template, config.WALLRENDER_TARGET)
     renders[0]["warnings"] = newer + renders[0]["warnings"]
     renders[0]["kinds"] = ["target"] * len(newer) + renders[0]["kinds"]
-    alike = color_vision.role_warnings(template, values)
+    alike = color_vision.role_warnings(template, values, lambda asset_id: _flat_color(asset_id, assets))
     renders[0]["warnings"] += alike
     renders[0]["kinds"] += ["role"] * len(alike)
     # For the JAWA preflight: whether the release JAWA runs renders this template.
@@ -404,7 +404,10 @@ def preview_batch():
     each device is rendered on each canvas, its warnings come back per canvas
     (in `canvases`, in the set's order), and its thumbnail is of the first
     canvas that warns (`thumb_canvas`), so a name cut off only on the iPad
-    is seen while the iPhone is being edited."""
+    is seen while the iPhone is being edited.
+
+    `adjust` is the background being worked on, as in /preview; in a set it is
+    that of the canvas numbered `adjust_canvas` (from 0, the first without it)."""
     body = _json_body()
     devices = body.get("devices") if isinstance(body, dict) else None
     has_set = isinstance(body, dict) and "set" in body
@@ -428,11 +431,17 @@ def preview_batch():
         canvases = [{"template": body["template"]}]
     if problems:
         return jsonify({"problems": problems}), 400
+    at = body.get("adjust_canvas", 0)
+    if type(at) is not int or not 0 <= at < len(canvases):
+        return jsonify({"error": "adjust_canvas must be the number of a canvas, from 0."}), 400
+    try:
+        assets = _set_with_art(body["set"] if has_set else {"canvases": []}, canvases, body.get("adjust"), at)
+    except BadArt as err:
+        return err.answer()
     # Each canvas's readable text size. A template with no canvas size is as
     # large as its background picture, so its first render says.
     sizes = [c["template"].get("canvas") for c in canvases]
     readable = [math.ceil(READABLE_MIN * size["height"]) if size else None for size in sizes]
-    assets = folder_assets(_folder())
     results = []
     cpu_started = time.thread_time()
     try:
@@ -1017,6 +1026,18 @@ def _with_art(template, adjust):
     return {**template, "background": {"asset": ART}}, lambda asset_id: art if asset_id == ART else library(asset_id)
 
 
+def _set_with_art(tset, canvases, adjust, at=0):
+    """The asset resolver for a set's expanded canvases, with the background
+    being worked on put on canvas `at`. The first canvas's shows on each canvas
+    with no background of its own too."""
+    canvases[at]["template"], assets = _with_art(canvases[at]["template"], adjust)
+    if adjust is not None and at == 0:
+        for entry, canvas in zip(tset["canvases"][1:], canvases[1:]):
+            if "background" not in entry:
+                canvas["template"]["background"] = canvases[0]["template"]["background"]
+    return assets
+
+
 def _digest(path):
     """A library file's sha256, read again only when the file changes."""
     stat = os.stat(path)
@@ -1025,6 +1046,46 @@ def _digest(path):
     if not known or known[0] != key:
         known = _DIGESTS[path] = (key, hashlib.sha256(_read(path)).hexdigest())
     return known[1]
+
+
+ONE_COLOR = 6  # levels of 255 a picture of one colour may vary by, as a JPEG's can
+_COLORS = {}  # path: ((mtime, size), (r, g, b) or None)
+
+
+def _color_of(picture):
+    """An RGB picture's colour when it is one colour all over, else None."""
+    parts = picture.getextrema()
+    return None if any(high - low > ONE_COLOR for low, high in parts) else tuple((low + high) // 2 for low, high in parts)
+
+
+def _one_color(asset_id, data):
+    """_color_of() a library file. A photo is told by its size, unopened: a
+    flat picture packs to far less than a tenth of a byte for each pixel."""
+    with Image.open(io.BytesIO(data), formats=tuple(FORMATS)) as header:
+        if len(data) > 100_000 + header.width * header.height / 10:
+            return None
+    return _color_of(background_art.opaque(_open(asset_id, data)[0]))
+
+
+def _flat_color(asset_id, assets):
+    """The colour a background picture is all over, or None for a photo (or one
+    that can't be read), for the "roles look alike" warning. Each file is
+    looked at once, until it changes, so an edit costs the same with one role
+    or thirty. `assets` has the background being worked on."""
+    if asset_id == ART:
+        return _color_of(assets(ART))
+    path = _asset_path(asset_id)
+    if not path:
+        return None
+    try:
+        stat = os.stat(path)
+        key = (stat.st_mtime_ns, stat.st_size)
+        known = _COLORS.get(path)
+        if not known or known[0] != key:
+            known = _COLORS[path] = (key, _one_color(asset_id, _read(path)))
+        return known[1]
+    except (TemplateError, OSError, Image.DecompressionBombError):
+        return None
 
 
 def _made():
@@ -1572,14 +1633,9 @@ def set_preview():
     if not isinstance(values, dict) or not isinstance(skip, list):
         return jsonify({"error": "Send JSON with a set, a values object and a skip list."}), 400
     try:
-        first, assets = _with_art(canvases[0]["template"], body.get("adjust"))
+        assets = _set_with_art(tset, canvases, body.get("adjust"))
     except BadArt as err:
         return err.answer()
-    canvases[0]["template"] = first
-    if body.get("adjust") is not None:
-        for entry, canvas in zip(tset["canvases"][1:], canvases[1:]):
-            if "background" not in entry:
-                canvas["template"]["background"] = first["background"]
     out = []
     for canvas in canvases:
         template = canvas["template"]

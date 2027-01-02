@@ -445,3 +445,79 @@ def test_a_photo_the_library_refuses_stays_on_the_photo_page(page):
     page.click("#useAsBackground")
     page.wait_for_function("document.querySelector('#statusMessage').textContent.includes('8192px')")
     assert page.url.endswith("/")
+
+
+# ── A device check meanwhile ───────────────────────────
+
+def load_devices(page):
+    page.evaluate("document.querySelector('#valuesSection').open = true")
+    page.set_input_files("#fleetFile", {"name": "devices.csv", "mimeType": "text/csv", "buffer": (
+        b"device_name,asset_tag,jss_id,location.building\nFront Desk iPad,IT-1,1,North\nLab iPad,IT-2,2,South")})
+    checked(page)
+
+
+def check_again(page):
+    page.evaluate("document.querySelector('#fleetStatus').textContent = ''")
+    page.click("#fleetStaleRecheck")
+    checked(page)
+
+
+def checked(page):
+    page.wait_for_function("document.querySelector('#fleetStatus').textContent.includes('Pick a device')")
+
+
+def thumb_corner(page):
+    return page.evaluate("""async () => { const i = document.querySelector('#fleetSheet img'); await i.decode();
+      const c = document.createElement('canvas'); c.width = i.naturalWidth; c.height = i.naturalHeight;
+      const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+      return [...g.getImageData(3, 3, 1, 1).data].slice(0, 3); }""")
+
+
+def test_a_device_check_sees_the_background_on_screen(designer):
+    page = designer
+    opened(page, left=(235, 235, 235), right=(235, 235, 235))
+    load_devices(page)
+    assert near(thumb_corner(page), (235, 235, 235))
+    assert page.is_hidden("#fleetReady")  # white text on a light photo
+    slide(page, "artDarken", 80)
+    assert page.is_visible("#fleetStale")  # at once, not after the next edit
+    check_again(page)
+    assert near(thumb_corner(page), (47, 47, 47))
+    assert page.is_hidden("#fleetStale")
+    assert page.is_visible("#fleetReady")
+    assert "Background changes not saved yet" in page.inner_text("#fleetReadyBut")
+    page.click("#fleetProof")
+    assert "Checked with background changes that were not saved yet." in page.inner_text("#proofSheet")
+    page.click("#proofBack")
+    # Given up, the results are of a background that is nowhere.
+    page.click("#artCancel")
+    assert page.is_hidden("#fleetReady")
+    page.wait_for_selector("#fleetStale", state="visible")
+    check_again(page)
+    assert near(thumb_corner(page), (235, 235, 235))
+
+
+def test_opening_the_sliders_changes_no_result(designer):
+    page = designer
+    opened(page, left=(40, 40, 40), right=(40, 40, 40))
+    page.click("#artCancel")
+    load_devices(page)
+    assert page.is_visible("#fleetReady")
+    page.click("#bgAdjust")
+    settled(page)
+    assert page.is_visible("#fleetReady") and page.is_hidden("#fleetStale")
+
+
+def test_a_check_of_a_set_sees_it_on_the_canvas_being_edited(designer):
+    page = designer
+    page.click("#addCanvas > summary")
+    page.click("#addCanvasMenu button:has-text('iPad (square)')")
+    page.wait_for_selector("#setFoot", state="visible")
+    opened(page, left=(235, 235, 235), right=(235, 235, 235))  # on the iPad, which is being edited
+    slide(page, "artDarken", 10)
+    with page.expect_request("**/api/template/preview-batch") as asked:
+        load_devices(page)
+    sent = asked.value.post_data_json
+    assert sent["adjust_canvas"] == 1 and sent["adjust"]["settings"]["darken"] == 10
+    warned = page.evaluate("document.querySelector('#fleetSheet').textContent")
+    assert "iPad" in warned and "low contrast" in warned.lower()

@@ -224,6 +224,16 @@ def warnings_and_saved_sample(page, tmp_path):
     page.wait_for_function("/\\d+ warning/.test(document.querySelector('#warningCount').textContent)")
 
 
+def removed_samples(page, tmp_path):
+    for name in ("Front desk", "Library kiosk with a long name"):
+        page.click("#saveSample")
+        page.fill("#saveSampleName", name)
+        page.click("#saveSampleForm button[type=submit]")
+        page.click(f'[aria-label="Remove {name}"]')
+    page.click("#samplesRemoved > summary")
+    page.wait_for_selector('[aria-label="Delete Front desk forever"]')
+
+
 def a_bad_and_a_clear_colour(page, tmp_path):
     page.fill("#bgColorHex", "#12zz")
     page.fill("#propColorHex", "#FFFFFF80")
@@ -349,7 +359,7 @@ def shelf_not_saved(page, tmp_path):
 STATES = [as_first_opened, shelf_empty, shelf_cards, shelf_removed, shelf_versions, shelf_not_saved, every_section_and_layer, a_layer("text"), a_layer("qr"), a_layer("image"),
           a_layer("panel"), zoomed_in, on_device, color_blind_view, more_menu, preflight, downloads, downloads_cleared, shelf_of_this_browser,
           deleted_assets, photos_with_a_place, devices_tab, icon_notes, stress_tab,
-          warnings_and_saved_sample, a_bad_and_a_clear_colour, a_box_held_inside, background_art, roles, a_set, a_device_list, every_device_ready, a_name_tried,
+          warnings_and_saved_sample, removed_samples, a_bad_and_a_clear_colour, a_box_held_inside, background_art, roles, a_set, a_device_list, every_device_ready, a_name_tried,
           a_name_tried_with_no_list]
 
 
