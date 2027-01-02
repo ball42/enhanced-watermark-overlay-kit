@@ -111,6 +111,8 @@ utils/
 templates/
   index.html            # Photo editor page
   template.html         # Template designer page
+  not_found.html        # The page for an address EWOK doesn't have
+  _nav.html             # The navbar they share
 static/
   css/style.css         # Design tokens shared with JAWA, Endor theme
   css/template.css      # Template designer layout
@@ -197,7 +199,7 @@ Template designer:
 | Symptom | Cause and fix |
 |---|---|
 | `uv: command not found` | Install [uv](https://docs.astral.sh/uv/), then run `uv sync` again. |
-| Port 5055 is in use | Start on another port: `uv run ewok --port 5056`. |
+| Port 5055 is in use | EWOK may be running already: open `http://127.0.0.1:5055/template`. Or start on another port: `uv run ewok --port 5056`. |
 | 403 from another computer or a hostname | EWOK answers only to `127.0.0.1`, `localhost` and `[::1]`. Open it by one of those. |
 | Weight (Medium, Semibold, Bold) looks like Regular on devices | The JAWA install vendors a wallrender older than 0.12.0. Update JAWA's copy. |
 | Preview text differs slightly from the device, or "Preview may differ from devices" | Pillow versions differ between EWOK and JAWA. Both pin `Pillow>=13.0,<14`; keep them equal, and set `EWOK_PILLOW_TARGET` to JAWA's. |
