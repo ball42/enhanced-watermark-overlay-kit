@@ -22,7 +22,7 @@ def no_assets(asset_id):
 
 
 def ink(img):
-    return sum(1 for v in img.convert("L").getdata() if v > 127)
+    return sum(img.convert("L").histogram()[128:])
 
 
 def test_a_layer_with_no_weight_renders_as_before():
