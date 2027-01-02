@@ -47,9 +47,9 @@ def with_logo(background=None):
                                             "box": {"x": 0.35, "y": 0.3, "w": 0.3, "h": 0.14}}]}
 
 
-# A render may cost at most this many flattens. It is about 1 now, and about 2
-# when the opaque canvas is flattened again, here and on GitHub's runner.
-BUDGET = 1.5
+# A render may cost at most this many flattens. It is 1.1 on a Mac and 1.25 on
+# GitHub's runner, and 2.1 and 2.5 when the opaque canvas is flattened again.
+BUDGET = 1.6
 
 
 def render_cost(monkeypatch):
@@ -185,11 +185,3 @@ def test_the_cache_stays_within_its_byte_bound():
     assert cache.get(("a",)) is None and cache.get(("b",)) == "B"
     cache.put(("huge",), "H", 101)  # never held at all
     assert cache.get(("huge",)) is None and cache.get(("b",)) == "B"
-
-
-def test_measure(monkeypatch):
-    import warnings
-    plain = [round(render_cost(monkeypatch), 2) for _ in range(8)]
-    flatten = wr._flatten
-    monkeypatch.setattr(wr, "_flatten", lambda img, opaque=False: flatten(img, False))
-    warnings.warn(f"MEASURE plain {plain} flat {[round(render_cost(monkeypatch), 2) for _ in range(8)]}")
