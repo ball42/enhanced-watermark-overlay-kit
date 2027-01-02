@@ -596,7 +596,7 @@ def test_api_403_404_and_405_answer_json(client):
     assert missing.status_code == 404 and "error" in missing.get_json()
     wrong = client.put("/api/template/assets")
     assert wrong.status_code == 405 and "error" in wrong.get_json()
-    # Pages outside /api/ keep Flask's HTML answers.
+    # Pages outside /api/ answer with a page.
     assert client.get("/no-such-page").mimetype == "text/html"
 
 

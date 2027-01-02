@@ -1,0 +1,14 @@
+{# The navbar of every page. mode names the one that is open: 'photo', 'template' or neither. #}
+    <header class="ewok-nav">
+        <a class="ewok-brand" href="/"><img src="{{ static_v('ewok-64.png') }}" width="32" height="32" alt=""> EWOK</a>
+        <span class="ewok-tagline">Watermarks, wallpapers and Brander templates</span>
+        <nav class="mode-nav" aria-label="Mode">
+            <a href="/"{% if mode == 'photo' %} aria-current="page"{% endif %}>Photo</a>
+            <a href="/template"{% if mode == 'template' %} aria-current="page"{% endif %}>Template</a>
+        </nav>
+        <button type="button" class="ewok-theme-toggle" data-roster-theme-toggle aria-pressed="false" title="Dark mode">
+            <svg class="icon-moon" aria-hidden="true"><use href="{{ static_v('css/vendor/icons.svg') }}#moon"></use></svg>
+            <svg class="icon-sun" aria-hidden="true"><use href="{{ static_v('css/vendor/icons.svg') }}#sun"></use></svg>
+            <span class="visually-hidden">Dark mode</span>
+        </button>
+    </header>
